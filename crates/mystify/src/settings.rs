@@ -840,11 +840,24 @@ impl Desk {
                         },
                     )
                 }
-                if cfg!(windows) {
+                if cfg!(any(windows, target_os = "linux")) {
                     if this.setting_switch(ui, tr("Shortcuts in other windows"), this.extra.hotkeys) {
                         this.extra.hotkeys ^= true;
                         this.save()
                     }
+                    #[cfg(target_os = "linux")]
+                    if this.extra.hotkeys {
+                        use hotkeys::State;
+                        match this.hotkeys.as_ref().map(|h| h.state()).unwrap_or_default() {
+                            State::Waiting | State::Refused => setting_hint(ui, tr("Your desktop asks you to confirm the keys.")),
+                            State::Ready(keys) if keys.is_empty() => {
+                                setting_hint(ui, tr("No keys are set. Choose them in the shortcut settings of your desktop."))
+                            }
+                            State::Ready(keys) => setting_hint(ui, &keys),
+                            State::Unavailable => setting_hint(ui, tr("Your desktop doesn’t offer this. Toggle to retry.")),
+                        }
+                    }
+                    #[cfg(not(target_os = "linux"))]
                     if this.extra.hotkeys {
                         let taken = this.hotkeys.as_ref().map(|h| h.taken.join(", ")).filter(|keys| !keys.is_empty());
                         match taken {
