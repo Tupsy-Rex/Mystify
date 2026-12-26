@@ -54,6 +54,8 @@ mod skin;
 #[cfg(test)]
 mod smoke;
 mod spotify;
+#[cfg(target_os = "linux")]
+mod system_theme;
 mod themes;
 mod tray;
 mod page_cache;

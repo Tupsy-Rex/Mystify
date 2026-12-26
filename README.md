@@ -54,7 +54,7 @@ See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full changelog.
 | Choose **Liquid Glass** or the flat **Mystify** layout. Customize glass quality, zoom, custom wallpapers/backgrounds, and colors. | Tune the 6- or 12-band equalizer with a live frequency spectrum, set smart crossfade up to 12 seconds, and save volume & EQ per audio output. | Customize Home sections, try **Quick discover** clip previews, follow new releases from your artists, and revisit forgotten favorites. |
 | [Create and share a theme](docs/themes.md) | [Pick a shuffle style](#choose-a-shuffle-style) | [Explore history & recaps](#listening-history-and-privacy) |
 
-Open **Settings → Appearance → New theme** to customize colors, fonts, spacing, and corners with a live preview, or drop a shared theme file directly onto the window. Both layouts support custom backgrounds, and **Automatic themes** lets you schedule day/night presets or follow Windows.
+Open **Settings → Appearance → New theme** to customize colors, fonts, spacing, and corners with a live preview, or drop a shared theme file directly onto the window. Both layouts support custom backgrounds, and **Automatic themes** lets you schedule day/night presets or follow Windows (on Linux, your desktop).
 
 <p align="center">
   <img src="docs/images/spotify.webp" alt="Album view in the flat Mystify layout">
