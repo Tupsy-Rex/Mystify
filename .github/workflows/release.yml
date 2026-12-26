@@ -82,13 +82,15 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libssl-dev pkg-config squashfs-tools
+          sudo apt-get install -y libasound2-dev libssl-dev pkg-config squashfs-tools flatpak
       - name: Test
         run: cargo test --locked -p rust-glass -p mystify -p mystify-player -p mystify-audio
       - name: Build
         run: cargo build --locked --release -p mystify --features vendored-tls
       - name: Package
-        run: ./scripts/package-linux.sh
+        run: |
+          ./scripts/package-linux.sh
+          ./scripts/package-flatpak.sh
       - uses: actions/upload-artifact@v4
         with:
           name: linux

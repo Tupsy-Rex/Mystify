@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.tupsy_rex.Mystify</id>
+  <name>Mystify</name>
+  <summary>Unofficial native Spotify client</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT AND CC-BY-NC-SA-4.0</project_license>
+  <description>
+    <p>
+      Unofficial Linux build of Mystify, a native Spotify client written in Rust. It is not made or
+      supported by the Mystify project or by Spotify. Some features need Spotify Premium.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.tupsy_rex.Mystify.desktop</launchable>
+  <url type="homepage">https://github.com/Tupsy-Rex/Mystify</url>
+  <developer id="io.github.tupsy_rex">
+    <name>Mystify contributors, packaged by Tupsy-Rex</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+</component>

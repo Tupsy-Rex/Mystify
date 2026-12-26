@@ -15,6 +15,50 @@
 
 </div>
 
+## Mystify for Linux (unofficial)
+
+This fork adds Linux downloads. They are not made or supported by the Mystify project or by Spotify. You need a 64-bit Intel or AMD computer, a working Vulkan driver, and a Spotify account. Some features need Spotify Premium.
+
+Get your file from [**Linux downloads**](https://github.com/Tupsy-Rex/Mystify/releases/latest), then follow the steps for it.
+
+### Flatpak
+
+Works on any distribution with [Flatpak](https://flatpak.org/setup/).
+
+```bash
+flatpak install --user ./Mystify-*-x86_64.flatpak
+flatpak run io.github.tupsy_rex.Mystify
+```
+
+After that, Mystify is also in your app menu.
+
+### AppImage
+
+One file, nothing to install. For Ubuntu 22.04, Debian 12, Fedora 36, or newer.
+
+```bash
+chmod +x Mystify-*-x86_64.AppImage
+./Mystify-*-x86_64.AppImage
+```
+
+If it says that FUSE is missing, start it with `APPIMAGE_EXTRACT_AND_RUN=1` in front.
+
+### What this fork adds
+
+- **Encrypted login:** the key is kept in KWallet, GNOME Keyring, or another password manager of your desktop. Without one, the login is stored as plain text in a file that only your user account can read.
+- **Follows light and dark:** choose **Follow system** in **Settings → Appearance → Automatic themes**. All built-in themes are dark, so you pick one for the day and one for the night.
+- **Shortcuts in other windows:** turn them on in **Settings → Controls**. Your desktop has to support them, as KDE Plasma does.
+
+### Good to know
+
+- **Updates:** Mystify can't update itself here. Download the new file when there is one.
+- **Tested on:** KDE Plasma with Wayland. Other desktops should work, but nobody has tried them yet.
+- **Problems on Linux:** report them [here](https://github.com/Tupsy-Rex/Mystify/issues), not to the Mystify project.
+
+Everything below comes from the original project.
+
+---
+
 <p align="center">
   <img src="docs/images/home.webp" alt="Mystify Home page in Liquid Glass look">
 </p>
@@ -45,7 +89,7 @@ See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full changelog.
 
 **Upgrading from an earlier Stopify build?** Mystify automatically hands off to/from previous `Stopify.exe` instances and migrates your existing profile to `%LOCALAPPDATA%\mystify` on first launch if that folder is free. Installed and portable builds share that profile.
 
-**On Linux or macOS?** Official builds are Windows-only for now — see [Platform support & running on Linux](#linux-build-from-source).
+**On Linux?** See [Mystify for Linux](#mystify-for-linux-unofficial). Official builds are Windows-only for now.
 
 ## Make it yours
 
@@ -185,7 +229,7 @@ cargo build --locked --release -p mystify
 
 Or run directly with `cargo run --locked --release -p mystify`. If you run into rendering issues on Wayland/X11 or NVIDIA, check that Vulkan is working (`vulkaninfo`) or try launching with `WINIT_UNIX_BACKEND=x11`.
 
-To package your own AppImage, build with `--features vendored-tls` and run `scripts/package-linux.sh` (needs `mksquashfs`).
+For the Linux changes of this fork, clone `https://github.com/Tupsy-Rex/Mystify.git` with `--branch feat/linux-packages` instead. To package it, build with `--features vendored-tls`, then run `scripts/package-linux.sh` for the AppImage (needs `mksquashfs`) and `scripts/package-flatpak.sh` for the Flatpak (needs `flatpak`).
 
 ### Run tests
 
