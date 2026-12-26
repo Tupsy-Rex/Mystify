@@ -4,7 +4,7 @@
 
 # Mystify
 
-**A fast, native Windows player for your Spotify library and local music, built in Rust.**
+**A fast, native Linux player for your Spotify library and local music, built in Rust.**
 
 [![Latest release](https://img.shields.io/github/v/release/Angelydapeely56/Mystify?style=flat-square&color=b69aff&label=release)](https://github.com/Angelydapeely56/Mystify/releases/latest)
 [![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%2F%2011-3787e5?style=flat-square)](#install)
