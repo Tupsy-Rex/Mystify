@@ -21,7 +21,7 @@ This fork adds Linux downloads. They are not made or supported by the Mystify pr
 
 **Choose one:** [Flatpak](#flatpak) · [AppImage](#appimage) · [Arch Linux](#arch-linux)
 
-For the Flatpak or the AppImage, first get the file from [**Linux downloads**](https://github.com/Tupsy-Rex/Mystify/releases/latest). On Arch Linux, the steps below download everything.
+For the Flatpak or the AppImage, first get the file from [**Linux downloads**](https://github.com/Tupsy-Rex/Mystify/releases/latest). Then open a terminal in the folder where you saved it. On Arch Linux, the steps below download everything for you.
 
 ### Flatpak
 
@@ -34,6 +34,14 @@ flatpak run io.github.tupsy_rex.Mystify
 
 After that, Mystify is also in your app menu.
 
+**Update:** delete the old file, download the new one, and run the first command again.
+
+**Remove:**
+
+```bash
+flatpak uninstall --user io.github.tupsy_rex.Mystify
+```
+
 ### AppImage
 
 One file, nothing to install. For Ubuntu 22.04, Debian 12, Fedora 36, or newer.
@@ -43,7 +51,15 @@ chmod +x Mystify-*-x86_64.AppImage
 ./Mystify-*-x86_64.AppImage
 ```
 
-If it says that FUSE is missing, start it with `APPIMAGE_EXTRACT_AND_RUN=1` in front.
+If you see an error about FUSE, start it like this:
+
+```bash
+APPIMAGE_EXTRACT_AND_RUN=1 ./Mystify-*-x86_64.AppImage
+```
+
+**Update:** delete the old file, download the new one, and run the commands again.
+
+**Remove:** delete the file.
 
 ### Arch Linux
 
@@ -87,11 +103,11 @@ sudo pacman -R mystify-linux-bin
 
 ### Good to know
 
-- **Updates:** Mystify can't update itself here. Download the new file when there is one.
-- **Tested on:** KDE Plasma with Wayland. Other desktops should work, but nobody has tried them yet.
+- **Updates:** the app can't update itself on Linux, and it doesn't tell you about new versions. Look at [Linux downloads](https://github.com/Tupsy-Rex/Mystify/releases/latest), then follow the **Update** step for your version above.
+- **Tested on:** KDE Plasma with Wayland. Other desktops should work, but they are not tested yet.
 - **Problems on Linux:** report them [here](https://github.com/Tupsy-Rex/Mystify/issues), not to the Mystify project.
 
-Everything below comes from the original project.
+The rest of this page is about Mystify itself. Most of it was written by the original project.
 
 ---
 
@@ -125,7 +141,7 @@ This fork is for Linux. For Windows, follow the [**install guide of the original
 | Choose **Liquid Glass** or the flat **Mystify** layout. Customize glass quality, zoom, custom wallpapers/backgrounds, and colors. | Tune the 6- or 12-band equalizer with a live frequency spectrum, set smart crossfade up to 12 seconds, and save volume & EQ per audio output. | Customize Home sections, try **Quick discover** clip previews, follow new releases from your artists, and revisit forgotten favorites. |
 | [Create and share a theme](docs/themes.md) | [Pick a shuffle style](#choose-a-shuffle-style) | [Explore history & recaps](#listening-history-and-privacy) |
 
-Open **Settings → Appearance → New theme** to customize colors, fonts, spacing, and corners with a live preview, or drop a shared theme file directly onto the window. Both layouts support custom backgrounds, and **Automatic themes** lets you schedule day/night presets or follow Windows (on Linux, your desktop).
+Open **Settings → Appearance → New theme** to customize colors, fonts, spacing, and corners with a live preview, or drop a shared theme file directly onto the window. Both layouts support custom backgrounds, and **Automatic themes** lets you schedule day/night presets or follow the light or dark setting of your desktop.
 
 <p align="center">
   <img src="docs/images/spotify.webp" alt="Album view in the flat Mystify layout">
@@ -182,14 +198,14 @@ Press **Ctrl+H** to browse your **Timeline** or open **Listening stats** — vie
 
 - **Settings → General → Listening history** controls local recording (up to 100,000 plays per account; playback on other Connect devices is excluded).
 - Turn off **Remember local listening** to stop recording new entries and sessions without deleting existing data, or choose **Clear history and sessions** to wipe local records.
-- Local data is stored in `%LOCALAPPDATA%\mystify\listening\<account-key>.jsonl` and `%LOCALAPPDATA%\mystify\sessions-<account-key>.json`. These controls only affect local files; Spotify playback, likes, and playlist edits still sync with your Spotify account.
+- Local data is stored in `~/.local/share/mystify/listening/<account-key>.jsonl` and `~/.local/share/mystify/sessions-<account-key>.json`. The Flatpak keeps the same files in `~/.var/app/io.github.tupsy_rex.Mystify/data/mystify/`. These controls only affect local files; Spotify playback, likes, and playlist edits still sync with your Spotify account.
 
 ### Playback, lyrics, and updates
 
 - Play gapless albums, local music files, and offline downloads with loudness normalization and Lossless support (requires a compatible Spotify Premium account).
 - Follow word-by-word synced lyrics where available, with romanization support for Japanese, Korean, and Chinese lyrics, plus one-click full or single-line copy.
 - Select **This computer** in **Spotify Connect** to control Mystify from your phone or other devices.
-- When a new version is published, a dismissible update button appears in the sidebar — Mystify never forces an automatic update. Open **Settings → System → About** anytime for full release notes and manual update checks.
+- Open **Settings → System → About** anytime for full release notes. On Linux, get new versions from [Linux downloads](https://github.com/Tupsy-Rex/Mystify/releases/latest).
 
 <p align="center">
   <img src="docs/images/equalizer.webp" alt="Mystify equalizer with live frequency spectrum">
@@ -227,10 +243,9 @@ Cargo outputs the executable to `target/release/Mystify.exe`.
 
 ### Linux (build from source)
 
-> [!NOTE]
-> **Platform support (Linux & macOS):** Official prebuilt releases are **Windows-only**, and we will not be adding official releases for new operating systems anytime soon. Mystify is still in early development and we are focusing on polishing performance and features on Windows first. I'm a high school student and don't have the hardware or specs to test on platforms like macOS, and shipping official Linux builds comes with extra maintenance around GPU drivers (especially NVIDIA / Vulkan setups). Once Mystify is more polished, we may revisit official Linux builds. In the meantime, you're welcome to clone the repo, run it locally on Linux, tweak or fix anything for your setup, and open an issue or PR with suggestions!
+The original project offers downloads for Windows only, and says that official Linux downloads won't come soon. This fork makes its own.
 
-Linux builds are **experimental and untested** — expect rough edges depending on your distro and GPU driver. You'll need [Rust](https://rustup.rs) (1.90+), a C compiler, a working **Vulkan** driver (Mesa or NVIDIA Vulkan ICD), and the ALSA / OpenSSL development headers:
+Linux support is still new, so expect rough edges depending on your distro and GPU driver. You'll need [Rust](https://rustup.rs) (1.90+), a C compiler, a working **Vulkan** driver (Mesa or NVIDIA Vulkan ICD), and the ALSA / OpenSSL development headers:
 
 - **Ubuntu / Debian:**
   ```bash
@@ -242,21 +257,21 @@ Linux builds are **experimental and untested** — expect rough edges depending 
   ```
 - **Arch Linux:**
   ```bash
-  sudo pacman -S base-devel pkgconf alsa-lib openssl
+  sudo pacman -S --needed base-devel pkgconf alsa-lib openssl
   ```
 
 Then clone, build, and run:
 
 ```bash
-git clone https://github.com/Angelydapeely56/Mystify.git
+git clone https://github.com/Tupsy-Rex/Mystify.git
 cd Mystify
 cargo build --locked --release -p mystify
 ./target/release/Mystify
 ```
 
-Or run directly with `cargo run --locked --release -p mystify`. If you run into rendering issues on Wayland/X11 or NVIDIA, check that Vulkan is working (`vulkaninfo`) or try launching with `WINIT_UNIX_BACKEND=x11`.
+Or run directly with `cargo run --locked --release -p mystify`. If you run into rendering issues on Wayland/X11 or NVIDIA, check that Vulkan is working (`vulkaninfo`) or try X11 instead of Wayland with `env -u WAYLAND_DISPLAY ./target/release/Mystify`.
 
-For the Linux changes of this fork, clone `https://github.com/Tupsy-Rex/Mystify.git` with `--branch feat/linux-packages` instead. To package it, build with `--features vendored-tls`, then run `scripts/package-linux.sh` for the AppImage (needs `mksquashfs`) and `scripts/package-flatpak.sh` for the Flatpak (needs `flatpak`).
+To make the downloads yourself, build with `--features vendored-tls`, then run `scripts/package-linux.sh` for the AppImage (needs `mksquashfs`) and `scripts/package-flatpak.sh` for the Flatpak (needs `flatpak`).
 
 ### Run tests
 
@@ -270,7 +285,9 @@ cargo test --locked -p rust-glass -p mystify -p mystify-player -p mystify-audio
 
 ## Feedback and contributions
 
-[Suggest a feature](https://github.com/Angelydapeely56/Mystify/issues/new?title=Suggestion%3A%20) · [Report a problem](https://github.com/Angelydapeely56/Mystify/issues) · [Contributor guides](docs/README.md)
+**Linux problems:** [report them to this fork](https://github.com/Tupsy-Rex/Mystify/issues).
+
+**Everything else** goes to the original project: [Suggest a feature](https://github.com/Angelydapeely56/Mystify/issues/new?title=Suggestion%3A%20) · [Report a problem](https://github.com/Angelydapeely56/Mystify/issues) · [Contributor guides](docs/README.md)
 
 Please search existing issues first. For bug reports, include what you did, what you expected, and what happened. **Settings → System → About → Copy debug info** collects build and playback details — review it for any personal information before posting.
 
