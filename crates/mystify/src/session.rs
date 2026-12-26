@@ -1965,6 +1965,15 @@ impl Desk {
             self.v.hotkeys_tried = true;
             self.hotkeys = hotkeys::Hotkeys::start(ctx.waker())
         }
+        #[cfg(target_os = "linux")]
+        if self.hotkeys.as_ref().is_some_and(|h| h.state() == hotkeys::State::Refused) {
+            // Without this, the desktop would ask again at every start.
+            self.extra.hotkeys = false;
+            self.hotkeys = None;
+            self.v.hotkeys_tried = false;
+            self.save();
+            ctx.toast(Some(Icon::Info), tr("Shortcuts in other windows stay off."));
+        }
         while let Some(hotkey) = self.hotkeys.as_ref().and_then(|h| h.next()) {
             use hotkeys::Hotkey::*;
             match hotkey {
