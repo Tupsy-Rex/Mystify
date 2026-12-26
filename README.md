@@ -4,11 +4,10 @@
 
 # Mystify
 
-**A fast, native Windows and Linux player for your Spotify library and local music, built in Rust.**
+**A fast, native Windows player for your Spotify library and local music, built in Rust.**
 
 [![Latest release](https://img.shields.io/github/v/release/Angelydapeely56/Mystify?style=flat-square&color=b69aff&label=release)](https://github.com/Angelydapeely56/Mystify/releases/latest)
 [![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%2F%2011-3787e5?style=flat-square)](#install)
-[![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-f0b429?style=flat-square)](#linux)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-dea584?style=flat-square)](#build-from-source)
 [![MIT license](https://img.shields.io/badge/license-MIT-48c6a9?style=flat-square)](LICENSE)
 
@@ -22,45 +21,31 @@
 
 Mystify puts your music, synced lyrics, queue, Friend Activity, and listening stats in one native window. Pin your library beside an album, unpin it to auto-hide on hover, resize the right panel to fit your workflow, or switch to the mini-player while you work. The interface renders directly on the GPU in Rust — with no Electron, no Chromium, and fast startup.
 
-## What's new in 0.6.8
+## What's new in 0.6.11
 
 | Highlight | How it works |
 | --- | --- |
-| **Native Friend Activity** | Open **Listening activity** from the bottom bar's `...` menu (or drag it onto any of the 3 player bar button slots!) to see what friends are playing in real time — polls only while open and links straight to their playlist, album, artist, or profile. |
-| **Touchscreen support** | Tap buttons, rows, and tabs reliably, swipe to scroll with smooth inertial coasting, drag sliders directly, or long-press for context menus. |
-| **Clean Loud normalization & smooth limiter** | Peak-aware normalization across **Quiet**, **Normal**, and **Loud** paired with a zero-latency soft-knee look-ahead limiter prevents bass clipping and pumping at 100% volume. |
-| **Rearrange library & playlists** | Drag and drop playlists or folders in the sidebar (**Custom order**), drop playlists straight into folders, and drag songs up or down inside your own playlists. |
-| **Library filters, Date added & quick search** | Filter **Playlists** by **By you** or **By Spotify**, see the **Date added** column in both layouts, and click the **Search in playlist** button (or press **Ctrl+F**) to filter tracks. |
-| **Drag to queue & queue collections** | Drag any song (or multi-selection) onto the Queue panel or the bottom-bar Queue icon, and use **Add to queue** on any album or playlist. |
+| **Resizable Fullscreen Cover & Lyrics** | Drag the divider between the cover and lyrics in fullscreen / expanded player mode to enlarge the cover and shrink lyrics (double-click to reset). When a track has no lyrics, the cover automatically centers and grows larger. |
+| **Detailed in-app What's New changelog** | The "Mystify updated" dialog now shows the full, structured release notes right inside the app. |
+| **Lower CPU, GPU, RAM & disk usage** | Linear-time audio limiter, paused background animations & lower idle repaint rates, tray VRAM eviction, bounded caches, and automatic cleanup of stale update files. |
+| **Reliable Windows startup (DX12 fix)** | Defaults DX12 shader compilation to FXC so an incompatible `dxcompiler.dll` from another app on `PATH` won't crash Mystify on launch. |
+| **Native Friend Activity with clickable links** | Open **Listening activity** from the bottom bar's `...` menu (or drag it onto any of the 3 player bar button slots!) to see what friends are playing in real time — click a friend's avatar/name, track title, artist, or playlist/album context independently. |
+| **Touchscreen support & clean Loud limiter** | Native touch scrolling, slider dragging, and long-press menus paired with a peak-aware Loud normalizer and smooth zero-latency limiter. |
 
 See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full changelog.
 
 ## Install
 
-### Windows
-
 1. Open [the latest release](https://github.com/Angelydapeely56/Mystify/releases/latest). Download **Mystify-\*-Setup.exe** to install or **Mystify-\*-Portable.exe** to run without installing.
 2. Windows builds are unsigned. In PowerShell, verify the download by comparing its hash with the matching line in **SHA256SUMS.txt** on the release page (discard the file if they differ):
    ```powershell
-   Get-FileHash -Algorithm SHA256 -LiteralPath '.\Mystify-0.6.8-Setup.exe'
+   Get-FileHash -Algorithm SHA256 -LiteralPath '.\Mystify-0.6.11-Setup.exe'
    ```
 3. Run the verified file, sign in with Spotify, and select **This computer** in Devices for local playback. Some features require Spotify Premium.
 
 **Upgrading from an earlier Stopify build?** Mystify automatically hands off to/from previous `Stopify.exe` instances and migrates your existing profile to `%LOCALAPPDATA%\mystify` on first launch if that folder is free. Installed and portable builds share that profile.
 
-### Linux
-
-For 64-bit x86 systems with glibc 2.35 or newer (such as Ubuntu 22.04, Debian 12, and Fedora 36), a Vulkan driver, and PipeWire, PulseAudio, or ALSA for sound. Choosing folders needs `zenity` or `kdialog`.
-
-1. From [the latest release](https://github.com/Angelydapeely56/Mystify/releases/latest), download **Mystify-\*-x86_64.AppImage**, or **Mystify-\*-linux-x86_64** for the plain program, together with **SHA256SUMS.txt**.
-2. In the download folder, check the file, make it executable, and start it:
-   ```bash
-   sha256sum -c --ignore-missing SHA256SUMS.txt
-   chmod +x Mystify-*-x86_64.AppImage
-   ./Mystify-*-x86_64.AppImage
-   ```
-
-Not on Linux yet: global hotkeys while another window is focused, volume and EQ per audio output, and automatic themes that follow the system. Your Spotify login is stored unencrypted in a file that only your user account can read.
+**On Linux or macOS?** Official builds are Windows-only for now — see [Platform support & running on Linux](#linux-build-from-source).
 
 ## Make it yours
 
@@ -157,11 +142,9 @@ Mystify runs extensions inside a sandboxed **QuickJS** runtime. Use the native `
 
 ## Build from source
 
-Requires [Rust](https://rustup.rs) and a C compiler:
+### Windows
 
-- **Windows:** the Visual Studio C++ Build Tools.
-- **Debian and Ubuntu:** `sudo apt install build-essential pkg-config libasound2-dev libssl-dev`
-- **Arch:** `sudo pacman -S --needed base-devel alsa-lib openssl`
+Requires [Rust](https://rustup.rs) (1.90+) and the **Visual Studio C++ Build Tools**.
 
 ```bash
 git clone https://github.com/Angelydapeely56/Mystify.git
@@ -169,7 +152,42 @@ cd Mystify
 cargo build --locked --release -p mystify
 ```
 
-Cargo outputs the executable to `target/release/Mystify.exe`, or `target/release/Mystify` on Linux. To make the Linux downloads, build with `--features vendored-tls` and run `scripts/package-linux.sh`.
+Cargo outputs the executable to `target/release/Mystify.exe`.
+
+### Linux (build from source)
+
+> [!NOTE]
+> **Platform support (Linux & macOS):** Official prebuilt releases are **Windows-only**, and we will not be adding official releases for new operating systems anytime soon. Mystify is still in early development and we are focusing on polishing performance and features on Windows first. I'm a high school student and don't have the hardware or specs to test on platforms like macOS, and shipping official Linux builds comes with extra maintenance around GPU drivers (especially NVIDIA / Vulkan setups). Once Mystify is more polished, we may revisit official Linux builds. In the meantime, you're welcome to clone the repo, run it locally on Linux, tweak or fix anything for your setup, and open an issue or PR with suggestions!
+
+Linux builds are **experimental and untested** — expect rough edges depending on your distro and GPU driver. You'll need [Rust](https://rustup.rs) (1.90+), a C compiler, a working **Vulkan** driver (Mesa or NVIDIA Vulkan ICD), and the ALSA / OpenSSL development headers:
+
+- **Ubuntu / Debian:**
+  ```bash
+  sudo apt install build-essential pkg-config libasound2-dev libssl-dev
+  ```
+- **Fedora:**
+  ```bash
+  sudo dnf install gcc pkgconf-pkg-config alsa-lib-devel openssl-devel
+  ```
+- **Arch Linux:**
+  ```bash
+  sudo pacman -S base-devel pkgconf alsa-lib openssl
+  ```
+
+Then clone, build, and run:
+
+```bash
+git clone https://github.com/Angelydapeely56/Mystify.git
+cd Mystify
+cargo build --locked --release -p mystify
+./target/release/Mystify
+```
+
+Or run directly with `cargo run --locked --release -p mystify`. If you run into rendering issues on Wayland/X11 or NVIDIA, check that Vulkan is working (`vulkaninfo`) or try launching with `WINIT_UNIX_BACKEND=x11`.
+
+To package your own AppImage, build with `--features vendored-tls` and run `scripts/package-linux.sh` (needs `mksquashfs`).
+
+### Run tests
 
 Run the test suite from the repository root:
 
