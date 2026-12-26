@@ -68,6 +68,8 @@ impl ThemeRule {
             1 => daytime(listening::local_hour() as usize, self.start, self.end),
             #[cfg(windows)]
             2 => windows_light()?,
+            #[cfg(target_os = "linux")]
+            2 => system_theme::light()?,
             _ => return None,
         };
         let id = if day { &self.day } else { &self.night };
@@ -155,6 +157,10 @@ impl Desk {
     }
 
     pub fn tick_everyday(&mut self, ctx: &mut Context) {
+        #[cfg(target_os = "linux")]
+        if system_theme::changed() {
+            self.v.everyday.theme_checked = None;
+        }
         if self.local.output_lost_serial != self.v.everyday.output_loss {
             self.v.everyday.output_loss = self.local.output_lost_serial;
             ctx.toast(
@@ -368,13 +374,13 @@ impl Desk {
             tr("Choose a preset for day and night"),
             |this, ui| {
                 let mut rule = this.extra.everyday.theme.clone();
-                let modes = [tr("Manual"), tr("Schedule"), tr("Follow Windows")];
+                let modes = [tr("Manual"), tr("Schedule"), if cfg!(windows) { tr("Follow Windows") } else { tr("Follow system") }];
                 let mut changed = this.preference_picker(
                     ui,
                     "automatic",
                     tr("Change themes"),
                     &mut rule.mode,
-                    &modes[..if cfg!(windows) { 3 } else { 2 }],
+                    &modes[..if cfg!(any(windows, target_os = "linux")) { 3 } else { 2 }],
                 );
                 if rule.mode != 0 {
                     let names: Vec<_> = themes::PRESETS.iter().map(|p| p.name).collect();
@@ -414,6 +420,12 @@ impl Desk {
                                 tr("Matching start times keep the night theme active all day."),
                             );
                         }
+                    }
+                    if cfg!(target_os = "linux") && rule.mode == 2 && rule.current().is_none() {
+                        settings::setting_hint(
+                            ui,
+                            tr("Your desktop doesn’t say whether it is light or dark, so your own theme stays."),
+                        );
                     }
                     settings::setting_hint(
                         ui,
