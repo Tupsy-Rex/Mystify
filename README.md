@@ -19,7 +19,9 @@
 
 This fork adds Linux downloads. They are not made or supported by the Mystify project or by Spotify. You need a 64-bit Intel or AMD computer, a working Vulkan driver, and a Spotify account. Some features need Spotify Premium.
 
-Get your file from [**Linux downloads**](https://github.com/Tupsy-Rex/Mystify/releases/latest), then follow the steps for it.
+**Choose one:** [Flatpak](#flatpak) · [AppImage](#appimage) · [Arch Linux](#arch-linux)
+
+For the Flatpak or the AppImage, first get the file from [**Linux downloads**](https://github.com/Tupsy-Rex/Mystify/releases/latest). On Arch Linux, the steps below download everything.
 
 ### Flatpak
 
@@ -45,11 +47,36 @@ If it says that FUSE is missing, start it with `APPIMAGE_EXTRACT_AND_RUN=1` in f
 
 ### Arch Linux
 
-Installs the same program with `pacman`, so you can remove it with `sudo pacman -R mystify-linux-bin`. Needs `base-devel`. In an empty folder:
+For Arch Linux and distributions based on it, such as CachyOS and EndeavourOS. You don't need the AUR or an AUR helper.
+
+1. Install the build tools:
+
+   ```bash
+   sudo pacman -S --needed base-devel
+   ```
+
+2. Make a folder for it, and get the package file:
+
+   ```bash
+   mkdir -p ~/mystify-linux
+   cd ~/mystify-linux
+   curl -fLO https://raw.githubusercontent.com/Tupsy-Rex/Mystify/feat/linux-packages/packaging/arch/PKGBUILD
+   ```
+
+3. Build and install it. Run this without `sudo`; it asks for your password when it needs it:
+
+   ```bash
+   makepkg -si
+   ```
+
+4. Open **Mystify** from your app menu.
+
+**Update:** when there is a new version, do steps 2 and 3 again.
+
+**Remove:**
 
 ```bash
-curl -fLO https://raw.githubusercontent.com/Tupsy-Rex/Mystify/feat/linux-packages/packaging/arch/PKGBUILD
-makepkg -si
+sudo pacman -R mystify-linux-bin
 ```
 
 ### What this fork adds
