@@ -15,6 +15,8 @@ use std::time::Duration;
 mod dpapi;
 #[cfg(target_os = "macos")]
 mod keychain;
+#[cfg(target_os = "linux")]
+mod secret_service;
 
 const CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
 const DEVICE_AUTHORIZE_URL: &str = "https://accounts.spotify.com/oauth2/device/authorize";
@@ -73,11 +75,27 @@ pub fn session_path() -> PathBuf {
 }
 
 pub fn load_stored_session() -> Option<StoredSession> {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     let _writer = SESSION_WRITER.lock().unwrap_or_else(|e| e.into_inner());
     read_session(&session_path())
 }
 
+#[cfg(target_os = "linux")]
+fn read_session(path: &Path) -> Option<StoredSession> {
+    let (session, legacy): (StoredSession, bool) = secret_service::decode(fs::read(path).ok()?).ok()?;
+    if session.refresh_token.is_empty() {
+        return None;
+    }
+    if legacy {
+        // Not every Linux system can encrypt it, and the login is good either way.
+        if let Ok(Some(data)) = secret_service::encode(&session) {
+            let _ = write_file(path, &data);
+        }
+    }
+    Some(session)
+}
+
+#[cfg(not(target_os = "linux"))]
 fn read_session(path: &Path) -> Option<StoredSession> {
     let (session, legacy): (StoredSession, bool) = read_private(path).ok()?;
     if session.refresh_token.is_empty() {
@@ -105,20 +123,33 @@ static SESSION_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub fn save_stored_session(session: &StoredSession) -> Result<(), SpotifyError> {
     let _writer = SESSION_WRITER.lock().unwrap_or_else(|e| e.into_inner());
-    write_private(&session_path(), session)
+    write_session(&session_path(), session)
 }
 
-/// Writes a file only this user can read, encrypted where the system keeps a key for it.
-pub(crate) fn write_private(path: &Path, value: &impl Serialize) -> Result<(), SpotifyError> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+fn write_session(path: &Path, session: &StoredSession) -> Result<(), SpotifyError> {
+    #[cfg(target_os = "linux")]
+    if let Some(data) = secret_service::encode(session)? {
+        return write_file(path, &data);
     }
+    write_private(path, session)
+}
+
+/// Writes a file only this user can read, encrypted where the system always keeps a key for it.
+/// Linux may have none, so only the login is encrypted there, by [`write_session`].
+pub(crate) fn write_private(path: &Path, value: &impl Serialize) -> Result<(), SpotifyError> {
     #[cfg(windows)]
     let data = dpapi::encode(value)?;
     #[cfg(target_os = "macos")]
     let data = keychain::encode(value)?;
     #[cfg(not(any(windows, target_os = "macos")))]
     let data = serde_json::to_vec_pretty(value)?;
+    write_file(path, &data)
+}
+
+fn write_file(path: &Path, data: &[u8]) -> Result<(), SpotifyError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
     let tmp = path.with_extension("json.tmp");
     #[cfg(unix)]
     {
@@ -132,10 +163,10 @@ pub(crate) fn write_private(path: &Path, value: &impl Serialize) -> Result<(), S
             .mode(0o600)
             .open(&tmp)?;
         fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-        file.write_all(&data)?;
+        file.write_all(data)?;
     }
     #[cfg(not(unix))]
-    fs::write(&tmp, &data)?;
+    fs::write(&tmp, data)?;
     fs::rename(&tmp, path)?;
     Ok(())
 }
@@ -209,7 +240,7 @@ fn rotate_session(
     current.refresh_token = refresh.into();
     current.access_token = access.into();
     current.expires_at_ms = expiry;
-    write_private(path, &current)
+    write_session(path, &current)
 }
 
 /// Starts a device authorization flow. The returned code must be approved by
