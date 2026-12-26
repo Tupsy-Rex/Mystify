@@ -114,18 +114,9 @@ Mystify puts your music, synced lyrics, queue, Friend Activity, and listening st
 
 See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full changelog.
 
-## Install
+## Install on Windows
 
-1. Open [the latest release](https://github.com/Angelydapeely56/Mystify/releases/latest). Download **Mystify-\*-Setup.exe** to install or **Mystify-\*-Portable.exe** to run without installing.
-2. Windows builds are unsigned. In PowerShell, verify the download by comparing its hash with the matching line in **SHA256SUMS.txt** on the release page (discard the file if they differ):
-   ```powershell
-   Get-FileHash -Algorithm SHA256 -LiteralPath '.\Mystify-0.6.11-Setup.exe'
-   ```
-3. Run the verified file, sign in with Spotify, and select **This computer** in Devices for local playback. Some features require Spotify Premium.
-
-**Upgrading from an earlier Stopify build?** Mystify automatically hands off to/from previous `Stopify.exe` instances and migrates your existing profile to `%LOCALAPPDATA%\mystify` on first launch if that folder is free. Installed and portable builds share that profile.
-
-**On Linux?** See [Mystify for Linux](#mystify-for-linux-unofficial). Official builds are Windows-only for now.
+This fork is for Linux. For Windows, follow the [**install guide of the original Mystify project**](https://github.com/Angelydapeely56/Mystify#install).
 
 ## Make it yours
 
