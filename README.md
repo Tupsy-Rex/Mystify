@@ -43,6 +43,15 @@ chmod +x Mystify-*-x86_64.AppImage
 
 If it says that FUSE is missing, start it with `APPIMAGE_EXTRACT_AND_RUN=1` in front.
 
+### Arch Linux
+
+Installs the same program with `pacman`, so you can remove it with `sudo pacman -R mystify-linux-bin`. Needs `base-devel`. In an empty folder:
+
+```bash
+curl -fLO https://raw.githubusercontent.com/Tupsy-Rex/Mystify/feat/linux-packages/packaging/arch/PKGBUILD
+makepkg -si
+```
+
 ### What this fork adds
 
 - **Encrypted login:** the key is kept in KWallet, GNOME Keyring, or another password manager of your desktop. Without one, the login is stored as plain text in a file that only your user account can read.
