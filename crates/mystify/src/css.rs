@@ -1,6 +1,7 @@
 use crate::{
     model::Skin,
     themes::{Palette, Preset},
+    ui_kit,
 };
 use rust_glass::{prelude::*, winit::window::Window};
 use mystify_core::user_data;
@@ -74,6 +75,35 @@ pub struct CustomTheme {
     pub cover_size: Option<f32>,
 }
 
+impl CustomTheme {
+    /// The colors on the way from `self` to `to`. Where only one of them has a color, the other has
+    /// the one that the interface uses without a theme.
+    fn towards(self, to: Self, t: f32) -> Self {
+        let mix = |from: Option<Color>, to: Option<Color>, usual: Option<Color>| match (from, to) {
+            (None, None) => None,
+            _ => Some(from.or(usual).or(to)?.lerp(to.or(usual).or(from)?, t)),
+        };
+        // A theme with a background hides the cover behind the app, which fades as well.
+        let cover = |theme: &Self| theme.wallpaper_opacity.unwrap_or(if theme.has_custom_bg() { 0. } else { 1. });
+        let (before, after) = (cover(&self), cover(&to));
+        let wallpaper_opacity = if before == after { to.wallpaper_opacity } else { Some(before + (after - before) * t) };
+        let usual = |color| Some(color);
+        macro_rules! mixed {
+            ($($field:ident $usual:expr;)*) => { Self { $($field: mix(self.$field, to.$field, $usual),)* wallpaper_opacity, ..to } };
+        }
+        mixed! {
+            bg_top usual(Color::hex(0x211c38)); bg_bottom usual(Color::hex(0x090911)); bg_glow None;
+            accent usual(ui_kit::ACCENT); text usual(ui_kit::WHITE); muted usual(ui_kit::MUTED);
+            faint usual(ui_kit::FAINT); ink usual(ui_kit::INK);
+            button_bg None; button_bg_bottom None; button_hover_bg None; button_color None; button_border None;
+            button_active_bg None; button_active_bg_bottom None; button_active_color None;
+            play_bg None; play_bg_bottom None; play_color None; icon_color None; icon_hover_bg None;
+            surface_bg None; surface_bg_bottom None; surface_border None;
+            panel None; raised None; hover None; popup None;
+        }
+    }
+}
+
 /// What lies below the listener's own `custom.css`.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Base {
@@ -81,6 +111,8 @@ pub enum Base {
     #[default]
     Plain,
     Preset(&'static Preset),
+    /// The colors of the desktop, which can change at any time.
+    Desktop(Preset),
     Palette(Palette),
     /// One of the listener's theme files.
     File(CustomTheme),
@@ -90,6 +122,7 @@ impl Base {
         match self {
             Self::Plain => CustomTheme::default(),
             Self::Preset(preset) => preset.colors(skin),
+            Self::Desktop(preset) => preset.colors(skin),
             Self::Palette(palette) => palette.theme(skin),
             Self::File(theme) => theme.completed(skin),
         }
@@ -170,6 +203,10 @@ thread_local! {
     static BASE: Cell<Base> = const { Cell::new(Base::Plain) };
     /// Colors set by extensions.
     static ADDED: Cell<CustomTheme> = Cell::new(CustomTheme::default());
+    /// What the colors were before they started to change, and when that was.
+    static GLIDE: Cell<Option<(CustomTheme, Option<f64>)>> = const { Cell::new(None) };
+    /// What they are once that is over.
+    static GOAL: Cell<CustomTheme> = Cell::new(CustomTheme::default());
 }
 
 pub fn active() -> CustomTheme {
@@ -182,7 +219,11 @@ pub fn set_active(theme: CustomTheme) {
     if spotify() {
         theme = theme.over(CustomTheme::spotify())
     }
-    ACTIVE_THEME.with(|cell| *cell.borrow_mut() = theme);
+    GOAL.set(theme);
+    // On the way to it, `glide` has the colors.
+    if GLIDE.get().is_none() {
+        ACTIVE_THEME.with(|cell| *cell.borrow_mut() = theme);
+    }
 }
 
 /// Whether the Spotify version of the interface is drawn.
@@ -198,8 +239,39 @@ pub fn set_skin(skin: Skin) {
 
 pub fn set_base(base: Base) {
     if BASE.replace(base) != base {
+        GLIDE.set(None);
         set_active(OWN.get())
     }
+}
+/// Like [`set_base`], but the colors take a moment to change. [`glide`] has to run in every frame.
+/// Returns whether they are others now.
+pub fn change_base(base: Base) -> bool {
+    let old = BASE.get();
+    if old == base {
+        return false;
+    }
+    let shown = active();
+    set_base(base);
+    // While someone picks a color or writes a file, it has to show at once.
+    let editing = matches!((old, base), (Base::Palette(_), Base::Palette(_)) | (Base::File(_), Base::File(_)));
+    if !editing {
+        GLIDE.set(Some((shown, None)));
+        ACTIVE_THEME.with(|cell| *cell.borrow_mut() = shown);
+    }
+    true
+}
+/// Moves the colors on to those of a new theme. Returns whether there is more to come.
+pub fn glide(now: f64, at_once: bool) -> bool {
+    const TIME: f64 = 0.55;
+    let Some((from, since)) = GLIDE.get() else { return false };
+    let since = since.unwrap_or(now);
+    let x = ((now - since) / TIME).clamp(0., 1.) as f32;
+    // The first frames are not the place for it: the app opens in its colors.
+    let done = at_once || x >= 1. || now < 1.;
+    let theme = if done { GOAL.get() } else { from.towards(GOAL.get(), x * x * (3. - 2. * x)) };
+    ACTIVE_THEME.with(|cell| *cell.borrow_mut() = theme);
+    GLIDE.set((!done).then_some((from, Some(since))));
+    !done
 }
 /// Puts the colors of extensions over all others.
 pub fn set_added(theme: CustomTheme) {
@@ -1512,6 +1584,66 @@ mod tests {
 
     fn approx(a: f32, b: f32) -> bool {
         (a - b).abs() < 0.02
+    }
+
+    #[test]
+    fn a_new_theme_glides_in() {
+        let _lock = ACTIVE_THEME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let of = |id| crate::themes::find(id).unwrap();
+        let near = |a: Option<Color>, b: u32| {
+            let (a, b) = (a.unwrap(), Color::hex(b));
+            approx(a.r, b.r) && approx(a.g, b.g) && approx(a.b, b.b)
+        };
+        for skin in [Skin::Glass, Skin::Spotify] {
+            set_active(CustomTheme::default());
+            set_skin(skin);
+            set_base(Base::Preset(of("nord")));
+            change_base(Base::Desktop(*of("cherry")));
+            assert!(near(active().accent, of("nord").accent), "nothing jumps");
+            assert!(glide(5., false));
+            let mut last = active().accent.unwrap();
+            for step in 1..5 {
+                assert!(glide(5. + step as f64 * 0.1, false), "step {step}");
+                let now = active().accent.unwrap();
+                assert!(now.r > last.r && now.b < last.b, "step {step} goes on");
+                assert!((now.r - last.r).abs() < 0.2, "step {step} is small");
+                last = now;
+            }
+            // A change on the way starts from where the colors are.
+            set_active(CustomTheme::default());
+            assert_eq!(active().accent, Some(last), "every frame sets the listener's own file again");
+            change_base(Base::Desktop(*of("nord")));
+            assert_eq!(active().accent, Some(last));
+            assert!(glide(5.5, false));
+            assert!(!glide(6.1, false));
+            assert!(near(active().accent, of("nord").accent));
+            assert!(!glide(6.2, false), "and rests");
+            assert_eq!(active(), GOAL.get());
+
+            change_base(Base::Preset(of("cherry")));
+            assert!(!glide(7., true), "at once with less motion");
+            assert!(near(active().panel, of("cherry").panel));
+            change_base(Base::Plain);
+            glide(8., false);
+            glide(8.2, false);
+            assert!(active().bg_top.is_some() && active().text.is_some());
+            glide(9., false);
+            assert_eq!(active(), GOAL.get());
+        }
+        // The cover behind the app fades with the background of a theme.
+        set_skin(Skin::Glass);
+        change_base(Base::Preset(of("nord")));
+        glide(10., false);
+        glide(10.25, false);
+        assert!(active().wallpaper_opacity.is_some_and(|o| o > 0.1 && o < 0.9));
+        glide(11., false);
+        assert_eq!(active().wallpaper_opacity, None);
+
+        let pick = |accent| Base::File(CustomTheme { accent: Some(Color::hex(accent)), ..Default::default() });
+        set_base(pick(0xff0000));
+        change_base(pick(0x00ff00));
+        assert!(near(active().accent, 0x00ff00), "a color that is being picked shows at once");
+        set_base(Base::Plain);
     }
 
     #[test]

@@ -162,6 +162,8 @@ impl Library {
     pub fn base(&self, id: &str, palette: Palette) -> Base {
         if id == "custom" {
             Base::Palette(palette)
+        } else if id == DESKTOP {
+            desktop().map_or(Base::Plain, Base::Desktop)
         } else if let Some(theme) = self.find(id) {
             Base::File(theme.colors)
         } else {
@@ -256,7 +258,9 @@ impl Desk {
         if watch {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
-        css::set_base(self.theme_base());
+        if css::change_base(self.theme_base()) {
+            ctx.request_repaint()
+        }
         let theme = css::active();
         let shape = [theme.panel_radius, theme.gap, theme.row_height, theme.cover_size];
         if std::mem::replace(&mut self.v.theme_shape, shape) != shape {

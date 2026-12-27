@@ -14,7 +14,7 @@ pub const CYRILLIC_FONT: &str = "Spotify Mix UI Cyrillic";
 pub const CYRILLIC_TITLE_FONT: &str = "Spotify Mix UI Title Cyrillic";
 
 /// The colors a theme is made of, from the darkest surface to the lightest text.
-#[derive(PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Preset {
     /// What the settings store. Never change one.
     pub id: &'static str,
@@ -60,6 +60,17 @@ presets! {
 
 pub fn find(id: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.id == id)
+}
+
+/// The id of the theme that has the colors of the desktop and follows them.
+pub const DESKTOP: &str = "desktop";
+
+/// The theme in the colors of the desktop, where that tells them.
+fn desktop() -> Option<Preset> {
+    #[cfg(target_os = "linux")]
+    return system_theme::colors();
+    #[cfg(not(target_os = "linux"))]
+    None
 }
 
 impl Preset {
@@ -148,7 +159,7 @@ fn grid(w: f32) -> (usize, f32, f32) {
     (5, card, (card - 16.) * 0.52 + 8. + NAME)
 }
 
-/// How many themes are shown. Those of the listener always are.
+/// How many themes are shown. Those of the listener and of the desktop always are.
 fn shown(own: usize, expanded: bool) -> usize {
     if expanded { own + PRESETS.len() + 1 } else { (own + 1).next_multiple_of(5) }
 }
@@ -188,13 +199,15 @@ fn preview(ui: &mut Ui, a: Rect, theme: &CustomTheme) {
 /// Every theme. Returns the id of the one that was pressed.
 fn cards(ui: &mut Ui, a: Rect, on: &str, own: &Library, expanded: bool) -> Option<String> {
     let (columns, w, h) = grid(a.width());
-    let on = if on == "custom" || own.find(on).is_some() { on } else { find(on).map_or("", |p| p.id) };
+    let desktop = desktop();
+    let on = if on == "custom" || (on == DESKTOP && desktop.is_some()) || own.find(on).is_some() { on } else { find(on).map_or("", |p| p.id) };
     let mut picked = None;
     let skin = if css::spotify() { Skin::Spotify } else { Skin::Glass };
     let all = std::iter::once(("", tr("Default"), CustomTheme::default()))
+        .chain(desktop.iter().map(|p| (p.id, tr(p.name), p.colors(skin))))
         .chain(own.list.iter().map(|t| (t.id.as_str(), t.name.as_str(), Base::File(t.colors).colors(skin))))
         .chain(PRESETS.iter().map(|p| (p.id, p.name, p.colors(skin))));
-    for (n, (id, name, theme)) in all.take(shown(own.list.len(), expanded)).enumerate() {
+    for (n, (id, name, theme)) in all.take(shown(own.list.len() + desktop.is_some() as usize, expanded)).enumerate() {
         let b = sub(a, (n % columns) as f32 * (w + GAP), (n / columns) as f32 * (h + GAP), w, h);
         let (r, hover) = hit(ui, ("theme", id), b, name);
         let t = ui.ctx.animate_bool(r.id.with("on"), on == id, Tuning::SNAP);
@@ -223,7 +236,7 @@ fn cards(ui: &mut Ui, a: Rect, on: &str, own: &Library, expanded: bool) -> Optio
 impl Desk {
     pub fn theme_settings(&mut self, ui: &mut Ui) {
         let expanded = self.v.all_themes;
-        let a = row(ui, cards_height(ui.available_width(), self.themes.list.len(), expanded));
+        let a = row(ui, cards_height(ui.available_width(), self.themes.list.len() + desktop().is_some() as usize, expanded));
         if let Some(id) = cards(ui, a, self.effective_theme(), &self.themes, expanded) {
             self.set_theme(ui.ctx, &id);
         }
@@ -269,6 +282,9 @@ impl Desk {
                 self.v.color_dirty = true;
                 ui.ctx.request_repaint();
             }
+        }
+        if self.extra.theme == DESKTOP {
+            settings::setting_hint(ui, tr("These colors come from your desktop. When you change them there, they change here too. Light color schemes get a dark version."));
         }
         self.own_themes(ui);
 
@@ -340,6 +356,7 @@ impl Desk {
     pub fn theme_name(&self) -> String {
         match self.extra.theme.as_str() {
             "custom" => tr("Custom theme").to_owned(),
+            DESKTOP => desktop().map_or(tr("Default"), |t| tr(t.name)).to_owned(),
             id => match self.themes.find(id) {
                 Some(theme) => theme.name.clone(),
                 None => find(id).map_or(tr("Default"), |t| t.name).to_owned(),
@@ -353,7 +370,7 @@ impl Desk {
         if let Some(skin) = self.themes.find(id).and_then(|t| t.layout).filter(|s| *s != self.extra.skin.unwrap_or_default()) {
             self.set_skin(ctx, skin);
         }
-        css::set_base(self.theme_base());
+        css::change_base(self.theme_base());
         self.save();
         ctx.request_repaint()
     }
