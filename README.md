@@ -1,45 +1,47 @@
 <div align="center">
 
-<img src="assets/logo-256.png" width="96" alt="Mystify logo">
+<img src="assets/logo-256.png" width="96" alt="Penguify logo">
 
-# Mystify
+# Penguify
 
 **A fast, native Linux player for your Spotify library and local music, built in Rust.**
 
-[![Latest release](https://img.shields.io/github/v/release/Tupsy-Rex/Mystify?style=flat-square&color=b69aff&label=release)](https://github.com/Tupsy-Rex/Mystify/releases/latest)
-[![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-3787e5?style=flat-square)](#mystify-for-linux-unofficial)
+The unofficial Linux version of [Mystify](https://github.com/Angelydapeely56/Mystify) by Livasky.
+
+[![Latest release](https://img.shields.io/github/v/release/Tupsy-Rex/Penguify?style=flat-square&color=b69aff&label=release)](https://github.com/Tupsy-Rex/Penguify/releases/latest)
+[![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-3787e5?style=flat-square)](#install-penguify)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-dea584?style=flat-square)](#build-from-source)
 [![MIT license](https://img.shields.io/badge/license-MIT-48c6a9?style=flat-square)](LICENSE)
 
-[**Download for Linux**](https://github.com/Tupsy-Rex/Mystify/releases/latest) · [What's new](RELEASE_NOTES.md) · [Features](#features) · [Extensions](#extensions) · [Make a theme](docs/themes.md) · [Build from source](#build-from-source)
+[**Download for Linux**](https://github.com/Tupsy-Rex/Penguify/releases/latest) · [What's new](RELEASE_NOTES.md) · [Features](#features) · [Extensions](#extensions) · [Make a theme](docs/themes.md) · [Build from source](#build-from-source)
 
 </div>
 
-## Mystify for Linux (unofficial)
+## Install Penguify
 
-This fork adds Linux downloads. They are not made or supported by the Mystify project or by Spotify. You need a 64-bit Intel or AMD computer, a working Vulkan driver, and a Spotify account. Some features need Spotify Premium.
+Penguify is not made or supported by the Mystify project or by Spotify. You need a 64-bit Intel or AMD computer, a working Vulkan driver, and a Spotify account. Some features need Spotify Premium.
 
 **Choose one:** [Flatpak](#flatpak) · [AppImage](#appimage) · [Arch Linux](#arch-linux)
 
-For the Flatpak or the AppImage, first get the file from [**Linux downloads**](https://github.com/Tupsy-Rex/Mystify/releases/latest). Then open a terminal in the folder where you saved it. On Arch Linux, the steps below download everything for you.
+For the Flatpak or the AppImage, first get the file from [**Linux downloads**](https://github.com/Tupsy-Rex/Penguify/releases/latest). Then open a terminal in the folder where you saved it. On Arch Linux, the steps below download everything for you.
 
 ### Flatpak
 
 Works on any distribution with [Flatpak](https://flatpak.org/setup/).
 
 ```bash
-flatpak install --user ./Mystify-*-x86_64.flatpak
-flatpak run io.github.tupsy_rex.Mystify
+flatpak install --user ./Penguify-*-x86_64.flatpak
+flatpak run io.github.tupsy_rex.Penguify
 ```
 
-After that, Mystify is also in your app menu.
+After that, Penguify is also in your app menu.
 
 **Update:** delete the old file, download the new one, and run the first command again.
 
 **Remove:**
 
 ```bash
-flatpak uninstall --user io.github.tupsy_rex.Mystify
+flatpak uninstall --user io.github.tupsy_rex.Penguify
 ```
 
 ### AppImage
@@ -47,19 +49,21 @@ flatpak uninstall --user io.github.tupsy_rex.Mystify
 One file, nothing to install. For Ubuntu 22.04, Debian 12, Fedora 36, or newer.
 
 ```bash
-chmod +x Mystify-*-x86_64.AppImage
-./Mystify-*-x86_64.AppImage
+chmod +x Penguify-*-x86_64.AppImage
+./Penguify-*-x86_64.AppImage
 ```
 
 If you see an error about FUSE, start it like this:
 
 ```bash
-APPIMAGE_EXTRACT_AND_RUN=1 ./Mystify-*-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./Penguify-*-x86_64.AppImage
 ```
 
-**Update:** delete the old file, download the new one, and run the commands again.
+**App menu:** turn on **Show Penguify in the app menu** in **Settings → General**.
 
-**Remove:** delete the file.
+**Update:** Penguify tells you when there is a new version. Click **Update Now**, then **Update & Restart**.
+
+**Remove:** turn the app menu setting off, then delete the file.
 
 ### Arch Linux
 
@@ -74,9 +78,9 @@ For Arch Linux and distributions based on it, such as CachyOS and EndeavourOS. Y
 2. Make a folder for it, and get the package file:
 
    ```bash
-   mkdir -p ~/mystify-linux
-   cd ~/mystify-linux
-   curl -fLO https://raw.githubusercontent.com/Tupsy-Rex/Mystify/feat/linux-packages/packaging/arch/PKGBUILD
+   mkdir -p ~/penguify
+   cd ~/penguify
+   curl -fLO https://raw.githubusercontent.com/Tupsy-Rex/Penguify/feat/linux-packages/packaging/arch/PKGBUILD
    ```
 
 3. Build and install it. Run this without `sudo`; it asks for your password when it needs it:
@@ -85,41 +89,55 @@ For Arch Linux and distributions based on it, such as CachyOS and EndeavourOS. Y
    makepkg -si
    ```
 
-4. Open **Mystify** from your app menu.
+4. Open **Penguify** from your app menu.
 
 **Update:** when there is a new version, do steps 2 and 3 again.
 
 **Remove:**
 
 ```bash
-sudo pacman -R mystify-linux-bin
+sudo pacman -R penguify-bin
 ```
+
+### Coming from Mystify for Linux?
+
+Penguify is the new name of the Linux version on this page. Close Mystify first, then:
+
+- **Flatpak:** install Penguify and sign in again. Remove the old one with `flatpak uninstall --user io.github.tupsy_rex.Mystify`.
+- **AppImage:** use the new file and delete the old one. Your login and settings stay.
+- **Arch Linux:** follow the steps above. When pacman asks to remove `mystify-linux-bin`, answer `y`. Your login and settings stay.
+
+If you use shortcuts in other windows, your desktop asks for them once more.
 
 ### What this fork adds
 
 - **Encrypted login:** the key is kept in KWallet, GNOME Keyring, or another password manager of your desktop. Without one, the login is stored as plain text in a file that only your user account can read.
+- **KDE colors:** a theme with the colors of your KDE color scheme. Choose it in **Settings → Appearance → Theme**. When you change your colors in KDE, Penguify fades to the new ones. Light color schemes get a dark version. On other desktops it uses your accent color.
 - **Follows light and dark:** choose **Follow system** in **Settings → Appearance → Automatic themes**. All built-in themes are dark, so you pick one for the day and one for the night.
 - **Shortcuts in other windows:** turn them on in **Settings → Controls**. Your desktop has to support them, as KDE Plasma does.
+- **More for your desktop**, in **Settings → General → Linux**: start when you log in, a notification for each new song, and a computer that stays awake while music plays.
+- **Spotify links:** links that your browser hands to the Spotify app can open in Penguify.
 
 ### Good to know
 
-- **Updates:** the app can't update itself on Linux, and it doesn't tell you about new versions. Look at [Linux downloads](https://github.com/Tupsy-Rex/Mystify/releases/latest), then follow the **Update** step for your version above.
+- **Updates:** the app tells you about new versions. Only the AppImage can update itself. For the others, follow the **Update** step above.
 - **Tested on:** KDE Plasma with Wayland. Other desktops should work, but they are not tested yet.
 - **Not tested on Linux yet:** playing on Google Cast, DLNA, and Sonos speakers.
-- **Problems on Linux:** report them [here](https://github.com/Tupsy-Rex/Mystify/issues), not to the Mystify project.
+- **The old name:** the screenshots, the guides, and a few folders still say Mystify.
+- **Problems on Linux:** report them [here](https://github.com/Tupsy-Rex/Penguify/issues), not to the Mystify project.
 
-The rest of this page is about Mystify itself. Most of it was written by the original project.
+The rest of this page is about the app itself. Most of it was written by the original project.
 
 ---
 
 <p align="center">
-  <img src="docs/images/home.webp" alt="Mystify Home page in Liquid Glass look">
+  <img src="docs/images/home.webp" alt="Penguify Home page in Liquid Glass look">
 </p>
 
-Mystify puts your music, synced lyrics, queue, Friend Activity, and listening stats in one native window. Pin your library beside an album, unpin it to auto-hide on hover, resize the right panel to fit your workflow, or switch to the mini-player while you work. The interface renders directly on the GPU in Rust — with no Electron, no Chromium, and fast startup.
+Penguify puts your music, synced lyrics, queue, Friend Activity, and listening stats in one native window. Pin your library beside an album, unpin it to auto-hide on hover, resize the right panel to fit your workflow, or switch to the mini-player while you work. The interface renders directly on the GPU in Rust — with no Electron, no Chromium, and fast startup.
 
 > [!CAUTION]
-> **Don't run commands from strangers.** Bots on GitHub post fake "installers" and "fixes" in issues and comments to spread malware. Get the Linux version only from [Linux downloads](https://github.com/Tupsy-Rex/Mystify/releases/latest) or with the steps on this page.
+> **Don't run commands from strangers.** Bots on GitHub post fake "installers" and "fixes" in issues and comments to spread malware. Get the Linux version only from [Linux downloads](https://github.com/Tupsy-Rex/Penguify/releases/latest) or with the steps on this page.
 
 ## Support the original project
 
@@ -135,11 +153,11 @@ Mystify puts your music, synced lyrics, queue, Friend Activity, and listening st
 | **Accurate & tightly synced lyrics** | Cross-checks multi-source community lyrics against Spotify's official lyrics (text, ending alignment, and automatic master-offset sync), rejects wrong-song/tribute/remix mismatches, and keeps static lyrics cleanly unsynced. |
 | **Cleaner Desktop Glass & tray idle memory** | Frees desktop capture buffers and offscreen cover VRAM when minimized or hidden to tray, and stops capture cleanly without UI stalls. |
 | **DLNA, UPnP & Sonos casting** | Cast directly to DLNA/UPnP renderers and Sonos speakers from **Devices** alongside Spotify Connect and Google Cast, with Sonos group & artwork support. |
-| **Desktop behind the glass (Windows)** | Turn on **Settings → Appearance → Desktop behind the glass** to make Mystify live frosted glass over whatever is behind the window in both layouts and the mini player. |
+| **Desktop behind the glass (Windows)** | Turn on **Settings → Appearance → Desktop behind the glass** to make Penguify live frosted glass over whatever is behind the window in both layouts and the mini player. |
 | **Supporting vocals & multi-source lyrics** | Word-level synced backing vocals render cleanly beneath lead lines, powered by concurrent Spotify, LyricsPlus, BiniLyrics, and LRCLIB fetching. |
-| **Liquid Glass Recently played & Previous after restart** | Browse **Recently played** right inside the Liquid Glass queue (including other devices), and step back with **Previous** even after restarting Mystify. |
+| **Liquid Glass Recently played & Previous after restart** | Browse **Recently played** right inside the Liquid Glass queue (including other devices), and step back with **Previous** even after restarting Penguify. |
 | **Full Artist discography & Liked Songs by artist** | Artist pages now paginate complete **Albums**, **Singles & EPs**, **Compilations**, and **Features** shelves and show an expandable **Liked Songs** card for each artist. |
-| **Lyrics + Queue open together** | Keep synced **Lyrics** and **Queue** open side-by-side in both flat Mystify and Liquid Glass. |
+| **Lyrics + Queue open together** | Keep synced **Lyrics** and **Queue** open side-by-side in both flat Penguify and Liquid Glass. |
 | **Faster startup, Startup display & stability fixes** | Instant cached Home & Library on Frame 1, remembered window position + **Startup display** selector, fixed shuffle queue re-adding, and rock-solid **Settings → Sound** layout when skipping tracks. |
 | **Local files in Spotify playlists & rich local playback** | Add PC local files to Spotify playlists, read track/disc tags, folder art, and embedded/sidecar lyrics, and tune the live cache limit slider (`128 MB` to `10 GB`). |
 
@@ -153,13 +171,13 @@ This fork is for Linux. For Windows, follow the [**install guide of the original
 
 | Appearance | Listening | Discovery |
 | --- | --- | --- |
-| Choose **Liquid Glass** or the flat **Mystify** layout. Customize glass quality, zoom, custom wallpapers/backgrounds, and colors. | Tune the 6- or 12-band equalizer with a live frequency spectrum, set smart crossfade up to 12 seconds, and save volume & EQ per audio output. | Customize Home sections, try **Quick discover** clip previews, follow new releases from your artists, and revisit forgotten favorites. |
+| Choose **Liquid Glass** or the flat **Penguify** layout. Customize glass quality, zoom, custom wallpapers/backgrounds, and colors. | Tune the 6- or 12-band equalizer with a live frequency spectrum, set smart crossfade up to 12 seconds, and save volume & EQ per audio output. | Customize Home sections, try **Quick discover** clip previews, follow new releases from your artists, and revisit forgotten favorites. |
 | [Create and share a theme](docs/themes.md) | [Pick a shuffle style](#choose-a-shuffle-style) | [Explore history & recaps](#listening-history-and-privacy) |
 
 Open **Settings → Appearance → New theme** to customize colors, fonts, spacing, and corners with a live preview, or drop a shared theme file directly onto the window. Both layouts support custom backgrounds, on Windows **Desktop behind the glass** turns the window into glass over your desktop, and **Automatic themes** lets you schedule day/night presets or follow the light or dark setting of your desktop.
 
 <p align="center">
-  <img src="docs/images/spotify.webp" alt="Album view in the flat Mystify layout">
+  <img src="docs/images/spotify.webp" alt="Album view in the flat Penguify layout">
 </p>
 
 <p align="center">
@@ -188,17 +206,17 @@ These controls work when playing on this computer and are supported in both layo
 
 Hover over **Next** to preview the upcoming track or over the progress bar to scrub with a timestamp preview. Click the track duration on the right to toggle remaining time, scroll over the player bar to adjust volume, and click song titles or album art in **Details** to jump straight to the album or single.
 
-**Window & layout controls.** Mystify remembers your window size and position across restarts, supports **Auto-hide sidebar** (pin/unpin in the header or **Settings**), lets you drag-resize the right side panel, supports touchscreens natively, and adapts cleanly across multi-monitor DPI setups.
+**Window & layout controls.** Penguify remembers your window size and position across restarts, supports **Auto-hide sidebar** (pin/unpin in the header or **Settings**), lets you drag-resize the right side panel, supports touchscreens natively, and adapts cleanly across multi-monitor DPI setups.
 
 **Playlist shortcuts.** Filter **Playlists** in the library by **By you** or **By Spotify**, view the **Date added** column in both layouts, and see unavailable tracks dimmed with **Unlike** still accessible for cleanup. Playlist headers summarize total duration, artist counts, and duplicates. **Add to playlist** remembers your three most recent destinations and warns you about duplicates. Right-click any artist to pin them to **Favorite artists** on Home.
 
-**Playback preferences.** Open **Settings → Audio → Everyday listening**. Mystify remembers shuffle per playlist, starts albums in order, avoids overlapping consecutive album tracks with smart crossfade, supports a final-minute sleep fade and auto-pause on device disconnect, and remembers volume, normalization, and EQ settings per output device.
+**Playback preferences.** Open **Settings → Audio → Everyday listening**. Penguify remembers shuffle per playlist, starts albums in order, avoids overlapping consecutive album tracks with smart crossfade, supports a final-minute sleep fade and auto-pause on device disconnect, and remembers volume, normalization, and EQ settings per output device.
 
 ### Choose a shuffle style
 
 **Right-click Shuffle in the player bar** to pick between three shuffle styles (left-click or press **Ctrl+S** to toggle shuffle):
 
-| Style | How Mystify chooses the next songs |
+| Style | How Penguify chooses the next songs |
 | --- | --- |
 | **Random** | Shuffles the remaining songs in no particular order. |
 | **Balanced** | Spaces out songs by the same artist whenever the playlist allows it. |
@@ -212,18 +230,18 @@ Press **Ctrl+H** to browse your **Timeline** or open **Listening stats** — vie
 
 - **Settings → General → Listening history** controls local recording (up to 100,000 plays per account; playback on other Connect devices is excluded).
 - Turn off **Remember local listening** to stop recording new entries and sessions without deleting existing data, or choose **Clear history and sessions** to wipe local records.
-- Local data is stored in `~/.local/share/mystify/listening/<account-key>.jsonl` and `~/.local/share/mystify/sessions-<account-key>.json`. The Flatpak keeps the same files in `~/.var/app/io.github.tupsy_rex.Mystify/data/mystify/`. These controls only affect local files; Spotify playback, likes, and playlist edits still sync with your Spotify account.
+- Local data is stored in `~/.local/share/mystify/listening/<account-key>.jsonl` and `~/.local/share/mystify/sessions-<account-key>.json`. The Flatpak keeps the same files in `~/.var/app/io.github.tupsy_rex.Penguify/data/mystify/`. These controls only affect local files; Spotify playback, likes, and playlist edits still sync with your Spotify account.
 
 ### Playback, lyrics, and updates
 
 - Play gapless albums, local music files, and offline downloads with loudness normalization and Lossless support (requires a compatible Spotify Premium account).
 - Follow word-by-word synced lyrics where available, with romanization support for Japanese, Korean, and Chinese lyrics, plus one-click full or single-line copy.
-- Select **This computer** in **Spotify Connect** to control Mystify from your phone or other devices.
-- Move playback to **Google Cast**, **DLNA / UPnP**, or **Sonos** speakers on the same network: open **Devices** and pick one. Mystify searches for them only while Devices is open. If it finds none, check that your firewall allows Mystify on your home network.
-- Open **Settings → System → About** anytime for full release notes. On Linux, get new versions from [Linux downloads](https://github.com/Tupsy-Rex/Mystify/releases/latest).
+- Select **This computer** in **Spotify Connect** to control Penguify from your phone or other devices.
+- Move playback to **Google Cast**, **DLNA / UPnP**, or **Sonos** speakers on the same network: open **Devices** and pick one. Penguify searches for them only while Devices is open. If it finds none, check that your firewall allows Penguify on your home network.
+- Open **Settings → System → About** anytime for full release notes. On Linux, get new versions from [Linux downloads](https://github.com/Tupsy-Rex/Penguify/releases/latest).
 
 <p align="center">
-  <img src="docs/images/equalizer.webp" alt="Mystify equalizer with live frequency spectrum">
+  <img src="docs/images/equalizer.webp" alt="Penguify equalizer with live frequency spectrum">
 </p>
 
 <p align="center">
@@ -236,9 +254,9 @@ Press **Ctrl+H** to browse your **Timeline** or open **Listening stats** — vie
 
 ## Extensions
 
-Open the **Extensions** tab to browse installed extensions in **Grid** or **List** view, inspect their full descriptions and permissions, reload them, or drop a `.js` file straight onto the Mystify window. Always review an extension's requested permissions before enabling it.
+Open the **Extensions** tab to browse installed extensions in **Grid** or **List** view, inspect their full descriptions and permissions, reload them, or drop a `.js` file straight onto the Penguify window. Always review an extension's requested permissions before enabling it.
 
-Mystify runs extensions inside a sandboxed **QuickJS** runtime. Use the native `Mystify.*` APIs for settings, playlists, library access, and custom dialogs (legacy API names and a subset of the Spicetify API are also supported).
+Penguify runs extensions inside a sandboxed **QuickJS** runtime. Use the native `Mystify.*` APIs for settings, playlists, library access, and custom dialogs (legacy API names and a subset of the Spicetify API are also supported).
 
 [Write your first extension](docs/extensions.md) · [API reference](crates/mystify/src/extensions/README.md) · [Example extensions](crates/mystify/src/extensions/examples)
 
@@ -278,8 +296,8 @@ Linux support is still new, so expect rough edges depending on your distro and G
 Then clone, build, and run:
 
 ```bash
-git clone https://github.com/Tupsy-Rex/Mystify.git
-cd Mystify
+git clone https://github.com/Tupsy-Rex/Penguify.git
+cd Penguify
 cargo build --locked --release -p mystify
 ./target/release/Mystify
 ```
@@ -319,7 +337,7 @@ cargo test --locked -p rust-glass -p mystify -p mystify-player -p mystify-audio
 
 ## Feedback and contributions
 
-**Linux problems:** [report them to this fork](https://github.com/Tupsy-Rex/Mystify/issues).
+**Linux problems:** [report them to this fork](https://github.com/Tupsy-Rex/Penguify/issues).
 
 **Everything else** goes to the original project: [Suggest a feature](https://github.com/Angelydapeely56/Mystify/issues/new?title=Suggestion%3A%20) · [Report a problem](https://github.com/Angelydapeely56/Mystify/issues) · [Contributor guides](docs/README.md)
 
@@ -327,11 +345,11 @@ Please search existing issues first. For bug reports, include what you did, what
 
 ## Independent project
 
-Mystify is an unofficial client and is not affiliated with, endorsed by, or sponsored by Spotify AB. Spotify and its logo are trademarks of their respective owners. Spotify’s terms apply when you use its service. All artists, songs, and album covers shown in screenshots are fictional placeholders.
+Penguify is an unofficial client and is not affiliated with, endorsed by, or sponsored by Spotify AB. Spotify and its logo are trademarks of their respective owners. Spotify’s terms apply when you use its service. All artists, songs, and album covers shown in screenshots are fictional placeholders.
 
 ## License
 
-Mystify is licensed under the [MIT License](LICENSE). Bundled resources with separate terms:
+Penguify is licensed under the [MIT License](LICENSE). Bundled resources with separate terms:
 - [PlayPlay resources](crates/mystify-core/src/playplay/data/NOTICE.md) (CC BY-NC-SA 4.0, non-commercial)
 - [Lyrics reading dictionaries](crates/mystify-core/src/readings/data/NOTICE.md)
 - [Google Cast sign-in](crates/mystify-core/src/cast/NOTICE.md) (MIT, adapted from Spotifast)

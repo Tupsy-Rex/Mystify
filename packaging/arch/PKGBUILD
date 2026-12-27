@@ -1,12 +1,12 @@
 # Maintainer: Tupsy-Rex <162807636+Tupsy-Rex@users.noreply.github.com>
 
-pkgname=mystify-linux-bin
+pkgname=penguify-bin
 pkgver=0.8.3
 pkgrel=1
-_tag=v$pkgver-linux.1
-pkgdesc='Native Spotify client in Rust, unofficial Linux build of Mystify'
+_tag=v$pkgver-linux.2
+pkgdesc='Native Spotify client in Rust, unofficial Linux version of Mystify'
 arch=('x86_64')
-url='https://github.com/Tupsy-Rex/Mystify'
+url='https://github.com/Tupsy-Rex/Penguify'
 license=('MIT' 'CC-BY-NC-SA-4.0')
 depends=('alsa-lib' 'glibc' 'hicolor-icon-theme' 'libgcc' 'libxkbcommon' 'vulkan-icd-loader')
 optdepends=('org.freedesktop.secrets: encrypt the saved login'
@@ -14,10 +14,10 @@ optdepends=('org.freedesktop.secrets: encrypt the saved login'
             'zenity: choose folders and files'
             'wl-clipboard: copy pictures on Wayland'
             'xclip: copy pictures on X11')
-provides=('mystify')
-conflicts=('mystify')
+provides=('penguify')
+conflicts=('penguify' 'mystify-linux-bin')
 options=('!strip' '!debug')
-_appimage=Mystify-$pkgver-x86_64.AppImage
+_appimage=Penguify-$pkgver-x86_64.AppImage
 source=("$url/releases/download/$_tag/$_appimage")
 noextract=("$_appimage")
 sha256sums=('487459ac7c003891c917a634b2a2f31622b008931e94868af8cd6c04e7a4ef8f')
@@ -29,8 +29,8 @@ prepare() {
 
 package() {
   cd squashfs-root/usr
-  install -Dm755 bin/Mystify "$pkgdir/usr/bin/Mystify"
-  install -Dm644 share/applications/mystify.desktop -t "$pkgdir/usr/share/applications"
-  install -Dm644 share/icons/hicolor/256x256/apps/mystify.png -t "$pkgdir/usr/share/icons/hicolor/256x256/apps"
-  install -Dm644 share/licenses/mystify/* -t "$pkgdir/usr/share/licenses/$pkgname"
+  install -Dm755 bin/penguify "$pkgdir/usr/bin/penguify"
+  install -Dm644 share/applications/penguify.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 share/icons/hicolor/256x256/apps/penguify.png -t "$pkgdir/usr/share/icons/hicolor/256x256/apps"
+  install -Dm644 share/licenses/penguify/* -t "$pkgdir/usr/share/licenses/$pkgname"
 }
