@@ -112,7 +112,8 @@ If you use shortcuts in other windows, your desktop asks for them once more.
 ### What this fork adds
 
 - **Encrypted login:** the key is kept in KWallet, GNOME Keyring, or another password manager of your desktop. Without one, the login is stored as plain text in a file that only your user account can read.
-- **KDE colors:** a theme with the colors of your KDE color scheme. Choose it in **Settings → Appearance → Theme**. When you change your colors in KDE, Penguify fades to the new ones. Light color schemes get a dark version. On other desktops it uses your accent color.
+- **KDE look:** a third layout that looks like an app of KDE Plasma. It uses the colors, the font, and the icons of your desktop, light or dark, and changes together with them. Choose **KDE** in **Settings → Appearance**.
+- **KDE colors:** for the other two layouts, a theme with the colors of your KDE color scheme. Choose it in **Settings → Appearance → Theme**. When you change your colors in KDE, Penguify fades to the new ones. Light color schemes get a dark version. On other desktops it uses your accent color.
 - **Follows light and dark:** choose **Follow system** in **Settings → Appearance → Automatic themes**. All built-in themes are dark, so you pick one for the day and one for the night.
 - **Shortcuts in other windows:** turn them on in **Settings → Controls**. Your desktop has to support them, as KDE Plasma does.
 - **More for your desktop**, in **Settings → General → Linux**: start when you log in, a notification for each new song, and a computer that stays awake while music plays.
@@ -171,10 +172,10 @@ This fork is for Linux. For Windows, follow the [**install guide of the original
 
 | Appearance | Listening | Discovery |
 | --- | --- | --- |
-| Choose **Liquid Glass** or the flat **Penguify** layout. Customize glass quality, zoom, custom wallpapers/backgrounds, and colors. | Tune the 6- or 12-band equalizer with a live frequency spectrum, set smart crossfade up to 12 seconds, and save volume & EQ per audio output. | Customize Home sections, try **Quick discover** clip previews, follow new releases from your artists, and revisit forgotten favorites. |
+| Choose **Liquid Glass**, the flat **Penguify** layout, or the **KDE** look. Customize glass quality, zoom, custom wallpapers/backgrounds, and colors. | Tune the 6- or 12-band equalizer with a live frequency spectrum, set smart crossfade up to 12 seconds, and save volume & EQ per audio output. | Customize Home sections, try **Quick discover** clip previews, follow new releases from your artists, and revisit forgotten favorites. |
 | [Create and share a theme](docs/themes.md) | [Pick a shuffle style](#choose-a-shuffle-style) | [Explore history & recaps](#listening-history-and-privacy) |
 
-Open **Settings → Appearance → New theme** to customize colors, fonts, spacing, and corners with a live preview, or drop a shared theme file directly onto the window. Both layouts support custom backgrounds, on Windows **Desktop behind the glass** turns the window into glass over your desktop, and **Automatic themes** lets you schedule day/night presets or follow the light or dark setting of your desktop.
+Open **Settings → Appearance → New theme** to customize colors, fonts, spacing, and corners with a live preview, or drop a shared theme file directly onto the window. All layouts support custom backgrounds, on Windows **Desktop behind the glass** turns the window into glass over your desktop, and **Automatic themes** lets you schedule day/night presets or follow the light or dark setting of your desktop.
 
 <p align="center">
   <img src="docs/images/spotify.webp" alt="Album view in the flat Penguify layout">
