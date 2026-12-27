@@ -1,7 +1,7 @@
 # Maintainer: Tupsy-Rex <162807636+Tupsy-Rex@users.noreply.github.com>
 
 pkgname=mystify-linux-bin
-pkgver=0.6.11
+pkgver=0.8.3
 pkgrel=1
 _tag=v$pkgver-linux.1
 pkgdesc='Native Spotify client in Rust, unofficial Linux build of Mystify'
@@ -20,7 +20,7 @@ options=('!strip' '!debug')
 _appimage=Mystify-$pkgver-x86_64.AppImage
 source=("$url/releases/download/$_tag/$_appimage")
 noextract=("$_appimage")
-sha256sums=('d941f814729a5d9479f1c05002e15b406da344bd4d3406cbb5e20e4ad1e45819')
+sha256sums=('487459ac7c003891c917a634b2a2f31622b008931e94868af8cd6c04e7a4ef8f')
 
 prepare() {
   chmod +x "$_appimage"
