@@ -7,6 +7,7 @@ use mystify_player::{EqBlend, FilterBlend, VolumeBlend};
 use fixture::{BAD_EMPTY, BAD_ENDLESS, BAD_FIELDS, BAD_HUGE, BAD_OFFLINE};
 use rust_glass::{accessibility::Node, headless::Headless, input::{Event as E, Modifiers}};
 
+mod casting;
 mod discover;
 mod own_sections;
 mod own_themes;
@@ -766,6 +767,29 @@ async fn spotify_sidebar() {
     w.wait().await;
     assert!(w.find("Recently played").is_none());
     w.save("sb-9-lyrics");
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn glass_queue_shows_what_was_played() {
+    let mut w = Walk::playing(NORMAL).await;
+    w.desk().v.pane = Pane::Queue;
+    w.wait().await;
+    w.save("gq-1-queue");
+    let here = fixture::all_tracks()[6].clone();
+    w.desk().extra.played = vec![RecentItem { added_at: "2026-12-23T19:00:00Z".into(), ..recent_item_from_track(&here) }];
+    w.click("Recently played");
+    w.wait().await;
+    w.save("gq-2-played");
+    let elsewhere = fixture::all_tracks()[1].title.clone();
+    assert!(w.find(&here.title).is_some(), "a song played here");
+    assert!(w.find(&elsewhere).is_some(), "a song the account played elsewhere");
+    let row = w.find(&here.title).unwrap();
+    w.at(row);
+    w.frames(40);
+    w.save("gq-3-hover");
+    w.click("Next up");
+    w.wait().await;
+    assert!(w.desk().v.queue_tab == 0);
 }
 /// Lyrics with held and quick words, a pause, and lines that not everybody can read.
 fn sung_page() -> Page {
@@ -2404,21 +2428,29 @@ async fn bar_and_lyrics() {
     w.wait().await;
     shot(&w, "j-lyrics-later");
 }
-/// The new languages, in a normal and in a small window.
+/// The languages added later and those in other scripts, in a normal and in a small window.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
 async fn new_languages() {
     use i18n::Language::*;
     let only = std::env::var("LAB_LANG").unwrap_or_default();
-    for language in [Portuguese, Italian, Turkish, Hindi, Chinese, Japanese].into_iter().filter(|l| only.is_empty() || l.code() == only) {
+    for language in [Portuguese, Italian, Turkish, Hindi, Chinese, Japanese, Russian].into_iter().filter(|l| only.is_empty() || l.code() == only) {
         for (size, tag) in [(NORMAL, "normal"), (SMALL, "small")] {
             let mut w = Walk::playing(size).await;
             i18n::set(language);
-            w.host.ctx.text.set_locale(language.code());
+            add_fonts(&mut w.host.ctx);
             w.go(Route::Settings).await;
             w.save(&format!("140-{}-{tag}-settings", language.code()));
+            w.desk().v.settings_tab = settings::SettingsTab::Audio;
+            w.wait().await;
             w.scroll_to(tr("Gapless playback"), 260.).await;
             w.save(&format!("140-{}-{tag}-playback", language.code()));
+            if size == NORMAL {
+                w.go(list("m_rain")).await;
+                w.right_press(vec2(600., 382.));
+                w.wait().await;
+                w.save(&format!("140-{}-{tag}-menu", language.code()));
+            }
         }
     }
     i18n::set(English);

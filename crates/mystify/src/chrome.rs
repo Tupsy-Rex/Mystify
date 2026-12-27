@@ -160,6 +160,9 @@ unsafe extern "system" fn test_frame(
     if msg == WM_NCDESTROY {
         let _ = RemoveWindowSubclass(hwnd, Some(test_frame), id);
     }
+    if msg == WM_WINDOWPOSCHANGING {
+        desktop::before_move(hwnd, &*(lp.0 as *const WINDOWPOS));
+    }
     if msg == WM_NCHITTEST {
         let mut r = RECT::default();
         if GetWindowRect(hwnd, &mut r).is_ok() {

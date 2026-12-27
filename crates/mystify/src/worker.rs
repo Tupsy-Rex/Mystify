@@ -1,6 +1,7 @@
 //! Network and blocking work live outside the render loop. Each signed-in
 //! session owns a separate channel, so a late reply cannot reach a new account.
 use super::*;
+use mystify_core::cast;
 use native::decode_canvas;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -59,7 +60,17 @@ pub enum Event {
     PickedExtension(Option<String>),
     PickedBackground(Option<String>),
     PickedTheme(Option<String>),
+    /// The Google Cast devices on the network.
+    Speakers(Vec<cast::Speaker>),
+    /// Spotify runs on the Cast device with this id, or it does not.
+    CastStarted(String, Result<(), cast::Problem>),
+    UpnpDevices(Vec<cast::upnp::soap::UpnpDevice>),
+    UpnpUpdate(upnp_cast::UpnpSnapshot),
+    UpnpError(String, String),
+    UpnpStopped(String),
     PictureShared(listening::picture::Shared),
+    /// Songs played before a restart, the latest first.
+    Earlier(Vec<Track>),
     /// Songs for an extension: its run, its request, and what they are for.
     ExtensionTracks(u64, u64, Vec<Track>, extensions::TrackUse),
     /// Friend Activity feed entries (or a short error message).
@@ -75,6 +86,7 @@ pub struct Jobs {
     pub limit: Arc<tokio::sync::Semaphore>,
     pub tracks: Arc<std::sync::Mutex<HashMap<String, Track>>>,
     pub show_sort: Arc<std::sync::Mutex<HashMap<String, EpisodeSort>>>,
+    pub cache: AudioCache,
 }
 impl Jobs {
     pub fn send(&self, event: Event) {
@@ -264,7 +276,26 @@ impl Jobs {
                     .await
                     .unwrap_or_default(),
             ),
-            Route::Lyrics(u) => Page::Lyrics(lyrics::load_lyrics(api, u).await?),
+            Route::Lyrics(u) if local_files::is_local_uri(u) => {
+                let uri = u.clone();
+                let found = tokio::task::spawn_blocking(move || local_files::load_local_lyrics(&uri))
+                    .await
+                    .ok()
+                    .flatten();
+                match found {
+                    Some(l) => Page::Lyrics(l),
+                    None => {
+                        return Err(SpotifyError::Status {
+                            status: 404,
+                            body: "no local lyrics".into(),
+                        });
+                    }
+                }
+            }
+            Route::Lyrics(u) => {
+                let hint = self.tracks.lock().ok().and_then(|m| m.get(u).cloned());
+                Page::Lyrics(lyrics::load_lyrics_with_track(api, u, hint.as_ref()).await?)
+            }
             Route::Cards(_) | Route::Listening | Route::Discover | Route::Extensions(_) => {
                 return Err(SpotifyError::Status {
                     status: 200,
@@ -277,6 +308,10 @@ impl Jobs {
     pub fn image(&self, url: String, avatar: bool, full: bool) {
         fn local_cover_bytes(url: &str) -> Option<Vec<u8>> {
             use std::path::Component;
+            if let Some(uri) = url.strip_prefix(local_files::LOCAL_ART_PREFIX) {
+                let path = local_files::path_for_uri(uri)?;
+                return local_files::cover_art_for_path(&path);
+            }
             let (raw, root) = if let Some(raw) = url.strip_prefix("mystify-cover:") {
                 (raw, mystify_core::user_data::data_dir().join("covers"))
             } else if let Some(raw) = url.strip_prefix("mystify-ext-asset:") {
@@ -444,6 +479,34 @@ impl Jobs {
         let j = self.clone();
         tokio::task::spawn_blocking(move || j.send(Event::PickedTheme(native::pick_theme())));
     }
+    /// Looks for Google Cast devices until `stop`.
+    pub fn find_speakers(&self, stop: Arc<AtomicBool>, before: Vec<cast::Speaker>) {
+        let j = self.clone();
+        std::thread::spawn(move || cast::search(&stop, before, |found| j.send(Event::Speakers(found))));
+    }
+    pub fn find_upnp_devices(&self, stop: Arc<AtomicBool>, before: Vec<cast::upnp::soap::UpnpDevice>) {
+        let j = self.clone();
+        std::thread::spawn(move || cast::upnp::discovery::search(&stop, before, |found| j.send(Event::UpnpDevices(found))));
+    }
+    pub fn start_upnp_session(
+        &self,
+        device: cast::upnp::soap::UpnpDevice,
+        cache: mystify_core::AudioCache,
+        rx: tokio::sync::mpsc::UnboundedReceiver<upnp_cast::UpnpCmd>,
+    ) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            upnp_cast::run_upnp_worker(j, device, cache, rx).await;
+        });
+    }
+    pub fn start_cast(&self, speaker: cast::Speaker) {
+        let j = self.clone();
+        tokio::spawn(async move {
+            let id = speaker.id.clone();
+            let result = cast::start(&j.api, speaker).await;
+            j.send(Event::CastStarted(id, result))
+        });
+    }
     pub fn pick_background(&self) {
         let j = self.clone();
         tokio::task::spawn_blocking(move || j.send(Event::PickedBackground(native::pick_image())));
@@ -462,39 +525,39 @@ impl Jobs {
             j.send(Event::ExportDone(id, result));
         });
     }
+    pub fn apply_cache_limit(&self, limit_bytes: u64) {
+        let cover_budget = (limit_bytes / 8).min(cover_cache::DEFAULT_DISK_BUDGET);
+        let page_budget = (limit_bytes / 32).min(page_cache::DEFAULT_BUDGET);
+        cover_cache::set_budget(cover_budget);
+        page_cache::set_budget(page_budget);
+        self.cache.set_max_bytes(limit_bytes);
+        let j = self.clone();
+        tokio::task::spawn_blocking(move || {
+            cover_cache::prune_now();
+            page_cache::prune_now();
+            j.cache.prune();
+            let bytes = measure_cache_bytes(&j.cache);
+            j.send(Event::Cache(Some(bytes)));
+        });
+    }
     pub fn cache(&self, clear: bool) {
         let j = self.clone();
         tokio::task::spawn_blocking(move || {
-            let cache = AudioCache::default_dir();
-            let res = (|| -> std::io::Result<u64> {
-                let mut bytes = 0;
-                if cache.dir().is_dir() {
-                    for entry in std::fs::read_dir(cache.dir())? {
-                        let entry = entry?;
+            if clear {
+                if let Ok(read) = std::fs::read_dir(j.cache.dir()) {
+                    for entry in read.flatten() {
                         let p = entry.path();
-                        if !entry.file_type()?.is_file()
-                            || p.extension().and_then(|x| x.to_str()) != Some("ogg")
-                            || !p.with_extension("fmt").is_file()
-                        {
-                            continue;
-                        }
-                        if clear {
-                            std::fs::remove_file(&p)?;
-                            std::fs::remove_file(p.with_extension("fmt"))?
-                        } else {
-                            bytes += entry.metadata()?.len()
+                        let ext = p.extension().and_then(|x| x.to_str());
+                        if matches!(ext, Some("ogg" | "fmt" | "tmp")) {
+                            let _ = std::fs::remove_file(&p);
                         }
                     }
                 }
-                if clear {
-                    cover_cache::clear()?;
-                    page_cache::clear();
-                } else if let Ok(cover_bytes) = cover_cache::bytes() {
-                    bytes = bytes.saturating_add(cover_bytes).saturating_add(page_cache::bytes());
-                }
-                Ok(bytes)
-            })();
-            j.send(Event::Cache(res.ok()))
+                let _ = cover_cache::clear();
+                page_cache::clear();
+            }
+            let bytes = measure_cache_bytes(&j.cache);
+            j.send(Event::Cache(Some(bytes)));
         });
     }
     pub fn history(&self) {
@@ -596,6 +659,27 @@ impl Jobs {
             .map_err(|_| tr("Request timed out. Try again."))
             .and_then(|x| x.map_err(|_| tr("Couldn't load credits.")));
             j.send(Event::Credits(uri, result));
+        });
+    }
+    /// What Previous goes back to after a restart: `here` and what the account played elsewhere.
+    pub fn earlier(&self, here: Vec<RecentItem>) {
+        const SONGS: usize = 20;
+        let j = self.clone();
+        tokio::spawn(async move {
+            let page = j.fetch(&Route::Recents(0)).await;
+            let account = match &page {
+                Ok(Page::Recent(r)) => r.items.as_slice(),
+                _ => &[],
+            };
+            let mut uris: Vec<String> = sidebar::merge_played(&here, account).into_iter().map(|i| i.uri).collect();
+            uris.retain(|u| u.starts_with("spotify:track:"));
+            uris.truncate(SONGS);
+            let mut found = j.tracks_of(&uris).await;
+            found.sort_by_key(|t| uris.iter().position(|u| *u == t.uri));
+            // Without a connection the songs played here have to do.
+            if !found.is_empty() {
+                j.send(Event::Earlier(found))
+            }
         });
     }
     pub fn connect_tracks(&self, uris: Vec<String>) {
@@ -874,10 +958,12 @@ async fn export_track(
         Some(v) => v,
         None => sp.fetch_decrypted_ogg(&resolved).await?,
     };
-    let path = mystify_core::downloads::export_file_path(dir, track, format);
-    let ext = mystify_core::downloads::audio_extension(format);
+    let (export_format, export_bytes) =
+        mystify_core::downloads::prepare_export_audio(format, &data)?;
+    let path = mystify_core::downloads::export_file_path(dir, track, export_format);
+    let ext = mystify_core::downloads::audio_extension(export_format);
     let tmp = path.with_extension(format!("{ext}.part"));
-    std::fs::write(&tmp, &data)?;
+    std::fs::write(&tmp, export_bytes)?;
     if let Err(e) = std::fs::rename(&tmp, &path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
@@ -926,6 +1012,23 @@ fn download_error(e: &SpotifyError) -> String {
     } else {
         tr("Couldn't download this playlist. Check your connection and try again.").into()
     }
+}
+
+fn measure_cache_bytes(cache: &AudioCache) -> u64 {
+    let mut bytes = 0u64;
+    if let Ok(read) = std::fs::read_dir(cache.dir()) {
+        for entry in read.flatten() {
+            let p = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_file())
+                && p.extension().and_then(|x| x.to_str()) == Some("ogg")
+            {
+                bytes = bytes.saturating_add(entry.metadata().map(|m| m.len()).unwrap_or(0));
+            }
+        }
+    }
+    bytes
+        .saturating_add(cover_cache::bytes().unwrap_or(0))
+        .saturating_add(page_cache::bytes())
 }
 
 // Only short public Canvas clips. No audio, network protocols or persistent files.

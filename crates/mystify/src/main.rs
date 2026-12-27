@@ -2,6 +2,8 @@
 mod artist_modal;
 #[cfg(windows)]
 mod autostart;
+mod casting;
+mod upnp_cast;
 mod chrome;
 mod connect;
 mod cover_cache;
@@ -12,6 +14,7 @@ mod everyday;
 mod device_profiles;
 mod listening;
 mod debug_info;
+mod desktop;
 mod discover;
 mod display;
 mod dj;
@@ -32,7 +35,11 @@ mod model;
 mod stage;
 mod sung;
 mod verse;
-use rust_glass::winit::window::{Fullscreen, Window};
+use rust_glass::winit::{
+    dpi::PhysicalPosition,
+    monitor::MonitorHandle,
+    window::{Fullscreen, Window},
+};
 #[cfg(any(not(windows), test))]
 mod canvas_codec;
 mod changes;
@@ -126,6 +133,8 @@ struct Mystify {
     stored_skin: Option<Skin>,
     stored_theme: css::Base,
     stored_window: Option<WindowBounds>,
+    stored_startup_monitor: Option<String>,
+    monitors: Vec<(String, String)>,
     mini: mini::MiniWindow,
 }
 /// The smallest window the layout is made for, in points.
@@ -239,6 +248,9 @@ impl Mystify {
                 self.login_since = None;
             }
         } else if hide {
+            if let Some(d) = self.desk.as_mut() {
+                d.art.trim_idle(ctx);
+            }
             ctx.hide_window();
             tray::set_visible(false);
         }
@@ -258,6 +270,8 @@ impl Mystify {
             width: 1340. * USUAL,
             height: 844. * USUAL,
             maximized: false,
+            x: None,
+            y: None,
         });
         if !maximized {
             let size = w.inner_size();
@@ -268,12 +282,101 @@ impl Mystify {
                     bounds.height = logical.height.round();
                 }
             }
+            if let Ok(pos) = w.outer_position() {
+                if (-32000..=32000).contains(&pos.x) && (-32000..=32000).contains(&pos.y) {
+                    bounds.x = Some(pos.x);
+                    bounds.y = Some(pos.y);
+                }
+            }
+        } else if let Some(m) = w.current_monitor().filter(|m| !cfg!(windows) || m.refresh_rate_millihertz().is_some()) {
+            let mp = m.position();
+            let ms = m.size();
+            let on_this_monitor = bounds.x.zip(bounds.y).is_some_and(|(x, y)| {
+                x >= mp.x && x < mp.x + ms.width as i32 && y >= mp.y && y < mp.y + ms.height as i32
+            });
+            if !on_this_monitor {
+                bounds.x = Some(mp.x + 40);
+                bounds.y = Some(mp.y + 40);
+            }
         }
         bounds.maximized = maximized;
         if let Some(clean) = bounds.sanitized() {
             self.stored_window = Some(clean);
             if let Some(d) = self.desk.as_mut() {
                 d.extra.window_bounds = Some(clean);
+            }
+        }
+    }
+    fn sorted_monitors(w: &Window) -> Vec<MonitorHandle> {
+        let mut list: Vec<MonitorHandle> = w
+            .available_monitors()
+            .filter(|m| !cfg!(windows) || m.refresh_rate_millihertz().is_some())
+            .collect();
+        list.sort_by_key(|m| {
+            let p = m.position();
+            (p.x, p.y)
+        });
+        list
+    }
+    fn monitor_entries(monitors: &[MonitorHandle]) -> Vec<(String, String)> {
+        monitors
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let s = m.size();
+                let id = format!("display-{}", i + 1);
+                let label = format!("{} {} ({}×{})", tr("Display"), i + 1, s.width, s.height);
+                (id, label)
+            })
+            .collect()
+    }
+    fn apply_startup_placement(&self, w: &Window, monitors: &[MonitorHandle]) {
+        if monitors.is_empty() {
+            return;
+        }
+        let outer = w.outer_size();
+        let win_w = outer.width.max(400) as i32;
+        let win_h = outer.height.max(300) as i32;
+        // 1. Explicit startup display preference takes precedence.
+        let preferred = self
+            .desk
+            .as_ref()
+            .and_then(|d| d.extra.startup_monitor.as_deref())
+            .or(self.stored_startup_monitor.as_deref());
+        if let Some(pref) = preferred {
+            let picked = monitors.iter().enumerate().find(|(i, m)| {
+                format!("display-{}", i + 1) == pref
+                    || m.name().as_deref() == Some(pref)
+            });
+            if let Some((_, m)) = picked {
+                let mp = m.position();
+                let ms = m.size();
+                let x = mp.x + ((ms.width as i32 - win_w) / 2).max(0);
+                let y = mp.y + ((ms.height as i32 - win_h) / 2).max(0);
+                w.set_outer_position(PhysicalPosition::new(x, y));
+                return;
+            }
+        }
+        // 2. Otherwise restore the last remembered window position if it lands on a live monitor.
+        if let Some((x, y)) = self.stored_window.and_then(|b| b.x.zip(b.y)) {
+            let probe_x = x + (win_w / 2).min(200);
+            let probe_y = y + 24;
+            let host = monitors.iter().find(|m| {
+                let mp = m.position();
+                let ms = m.size();
+                probe_x >= mp.x
+                    && probe_x < mp.x + ms.width as i32
+                    && probe_y >= mp.y
+                    && probe_y < mp.y + ms.height as i32
+            });
+            if let Some(m) = host {
+                let mp = m.position();
+                let ms = m.size();
+                let max_x = (mp.x + ms.width as i32 - 120).max(mp.x);
+                let max_y = (mp.y + ms.height as i32 - 80).max(mp.y);
+                let cx = x.clamp(mp.x, max_x);
+                let cy = y.clamp(mp.y, max_y);
+                w.set_outer_position(PhysicalPosition::new(cx, cy));
             }
         }
     }
@@ -300,13 +403,17 @@ impl Mystify {
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Auth::Preloaded(p) => {
-                    self.desk = Some(Desk::from_preloaded(*p));
+                    let mut d = Desk::from_preloaded(*p);
+                    d.v.monitors = self.monitors.clone();
+                    self.desk = Some(d);
                     self.login_since = None;
                     self.proxy = None;
                     self.auth = Auth::Checking;
                 }
                 Auth::Ready(s) => {
-                    self.desk = Some(Desk::new(s));
+                    let mut d = Desk::new(s);
+                    d.v.monitors = self.monitors.clone();
+                    self.desk = Some(d);
                     self.login_since = None;
                     self.proxy = None;
                     self.auth = Auth::Checking;
@@ -539,18 +646,29 @@ pub fn add_fonts(ctx: &mut Context) {
     for font in [
         include_bytes!("../../../assets/fonts/SpotifyMixUI-Regular.ttf").as_slice(),
         include_bytes!("../../../assets/fonts/SpotifyMixUI-Bold.ttf").as_slice(),
-        include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Regular.ttf").as_slice(),
-        include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Bold.ttf").as_slice(),
         include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Bold.ttf").as_slice(),
         include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Extrabold.ttf").as_slice(),
+    ] {
+        ctx.text.add_font(font.to_vec());
+    }
+    let cyrillic_now = i18n::current() == i18n::Language::Russian;
+    for font in [
+        include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Regular.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Bold.ttf").as_slice(),
         include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Bold.ttf").as_slice(),
         include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Extrabold.ttf").as_slice(),
     ] {
-        ctx.text.add_font(font.to_vec());
+        if cyrillic_now {
+            ctx.text.add_font(font.to_vec());
+        } else {
+            ctx.text.add_font_deferred(font.to_vec());
+        }
     }
     ctx.text.set_locale(i18n::current().code());
     ctx.text.sans = themes::FONT.into();
     ctx.text.title = themes::TITLE_FONT.into();
+    ctx.text.sans_companion = themes::CYRILLIC_FONT.into();
+    ctx.text.title_companion = themes::CYRILLIC_TITLE_FONT.into();
 }
 
 impl App for Mystify {
@@ -575,6 +693,9 @@ impl App for Mystify {
         } else {
             14.
         }
+    }
+    fn follows_window(&self) -> bool {
+        cfg!(windows) && self.desk.as_ref().is_some_and(|d| d.extra.desktop.on)
     }
     fn minimized_interval(&self) -> Option<Duration> {
         let ms = if self.desk.as_ref().is_some_and(Desk::remote_ab_active) {
@@ -620,6 +741,12 @@ impl App for Mystify {
         chrome::native_frame(&w, true);
         tray::init(w.clone());
         tray::set_visible(true);
+        let monitors = Self::sorted_monitors(&w);
+        self.monitors = Self::monitor_entries(&monitors);
+        if let Some(d) = self.desk.as_mut() {
+            d.v.monitors = self.monitors.clone();
+        }
+        self.apply_startup_placement(&w, &monitors);
         #[cfg(windows)]
         if self.start_minimized {
             chrome::show_minimized(&w);
@@ -677,7 +804,9 @@ impl App for Mystify {
         }
     }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
-        let poll_ms = if self.task.is_some()
+        let poll_ms = if self.desk.is_none() && self.task.is_some() {
+            25
+        } else if self.task.is_some()
             || self.desk.is_none()
             || self.desk.as_ref().is_some_and(|d| d.extra.custom_css)
         {
@@ -767,7 +896,7 @@ impl App for Mystify {
                     }
                 }
             }
-            d.windows(self.window.as_deref());
+            d.windows(self.window.as_deref(), ctx.time);
             d.copy_debug_info(ctx, self.window.as_deref(), info);
             if d.v.logout {
                 if std::fs::write(signed_out(), b"").is_ok() && login::logout().is_ok() {
@@ -892,7 +1021,15 @@ fn run_app() -> Result<(), String> {
     };
     // Setup can be cancelled. Move the profile only when the player owns the lock.
     user_data::adopt_old_folder();
-    let _ = i18n::init_for_launch();
+    let stored = std::fs::read(user_data::data_dir().join("interface.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
+    i18n::set(
+        stored
+            .as_ref()
+            .and_then(|e| e.language)
+            .unwrap_or_else(i18n::Language::detect),
+    );
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .max_blocking_threads(8)
@@ -901,13 +1038,11 @@ fn run_app() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let entered = rt.enter();
     tokio::task::spawn_blocking(user_data::remove_old_logs);
-    let stored = std::fs::read(user_data::data_dir().join("interface.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
     let stored_window = stored
         .as_ref()
         .and_then(|e| e.window_bounds)
         .and_then(WindowBounds::sanitized);
+    let stored_startup_monitor = stored.as_ref().and_then(|e| e.startup_monitor.clone());
     let initial_size = stored_window
         .map(|b| (b.width.max(MIN_SIZE.0), b.height.max(MIN_SIZE.1)))
         .unwrap_or((1340. * USUAL, 844. * USUAL));
@@ -915,7 +1050,10 @@ fn run_app() -> Result<(), String> {
     let stored_graphics = stored.as_ref().map_or(Graphics::default(), |e| e.graphics);
     let stored_reduce = stored.as_ref().is_some_and(|e| e.reduce);
     let stored_skin = stored.as_ref().and_then(|e| e.skin);
-    let stored_theme = stored.as_ref().map(|e| themes::Library::read().base(&e.theme, e.custom_colors)).unwrap_or_default();
+    let stored_theme = stored
+        .as_ref()
+        .map(|e| themes::Library::default().base(&e.theme, e.custom_colors))
+        .unwrap_or_default();
     // Build Desk (including HTTP client, cached pages, and API fetches) on a background
     // thread concurrently with Win32 window creation and DX12 GPU/shader initialization.
     let (auth, rx, task) = if !signed_out().exists() {
@@ -987,6 +1125,8 @@ fn run_app() -> Result<(), String> {
         stored_skin,
         stored_theme,
         stored_window,
+        stored_startup_monitor,
+        monitors: Vec::new(),
         mini: mini::MiniWindow::default(),
     };
     let result = run(
@@ -1084,6 +1224,7 @@ struct Desk {
     pending: Option<changes::Undo>,
     art: Art,
     movie: playback::Movie,
+    desktop: desktop::Desktop,
     mixer: mixer::Mixer,
     updater: updater::Updater,
     news: Option<updater::News>,

@@ -559,9 +559,7 @@ impl AuthSession {
             new.is_empty() || old.is_empty() || old.eq_ignore_ascii_case(new)
         });
         let dbrts = fresh.as_ref().unwrap_or(&cached);
-        let nonce = if fresh.is_some() && !dbrts.nonce.is_empty() {
-            dbrts.nonce.clone()
-        } else if state.nonce.is_empty() {
+        let nonce = if (fresh.is_some() && !dbrts.nonce.is_empty()) || state.nonce.is_empty() {
             dbrts.nonce.clone()
         } else {
             state.nonce.clone()

@@ -107,6 +107,29 @@ pub fn audio_extension(format: u32) -> &'static str {
     }
 }
 
+/// Validates and trims decrypted Spotify audio so exported files are standard,
+/// playable `.ogg` (Vorbis) or `.flac` files in external media players:
+/// - Strips Spotify's leading non-Vorbis `OggS` metadata page and any trailing
+///   padding bytes after the final complete Ogg page.
+/// - Preserves standard `fLaC` streams and normalizes mismatched format codes.
+pub fn prepare_export_audio(format: u32, data: &[u8]) -> Result<(u32, &[u8]), SpotifyError> {
+    if data.starts_with(b"fLaC") {
+        let out_fmt = if matches!(format, 16 | 22) { format } else { 16 };
+        return Ok((out_fmt, data));
+    }
+    if data.starts_with(b"OggS") {
+        let (start, end) = mystify_audio::ogg::ogg_stream_bounds(data).map_err(|msg| {
+            SpotifyError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, msg))
+        })?;
+        let out_fmt = if matches!(format, 16 | 22) { 2 } else { format };
+        return Ok((out_fmt, &data[start..end]));
+    }
+    Err(SpotifyError::Io(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        "exported audio stream has an unrecognized container header",
+    )))
+}
+
 /// Filesystem-safe base name for a downloaded track: `Artist - Title`.
 pub fn export_file_base(track: &Track) -> String {
     let title = track.title.trim();
@@ -507,5 +530,42 @@ mod tests {
         assert_eq!(OfflineManifest::cleanup_unsaved(&path, &cache), 1);
         assert!(!cache.is_pinned("spotify:track:a"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn test_ogg_page(flags: u8, payload: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"OggS");
+        out.push(0);
+        out.push(flags);
+        out.extend_from_slice(&0i64.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.push(1);
+        out.push(payload.len() as u8);
+        out.extend_from_slice(payload);
+        out
+    }
+
+    #[test]
+    fn prepare_export_audio_strips_spotify_ogg_header_and_trailing_padding() {
+        let mut raw = test_ogg_page(6, b"Spotify-metadata");
+        let vorbis_start = raw.len();
+        raw.extend_from_slice(&test_ogg_page(2, b"\x01vorbis\0\0\0\0\x02\x44\xac"));
+        raw.extend_from_slice(&test_ogg_page(4, b"audio-data"));
+        let vorbis_end = raw.len();
+        raw.extend_from_slice(&[0u8, 0u8]);
+
+        let (fmt, slice) = prepare_export_audio(2, &raw).unwrap();
+        assert_eq!(fmt, 2);
+        assert_eq!(slice, &raw[vorbis_start..vorbis_end]);
+        assert!(slice.starts_with(b"OggS"));
+
+        let flac = b"fLaC\x00\x00\x00\x22payload";
+        let (fmt, slice) = prepare_export_audio(2, flac).unwrap();
+        assert_eq!(fmt, 16);
+        assert_eq!(slice, flac);
+
+        assert!(prepare_export_audio(2, b"not-audio").is_err());
     }
 }

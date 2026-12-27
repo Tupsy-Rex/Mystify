@@ -43,6 +43,7 @@ enum Feed {
 pub struct PanelState {
     pub open: bool,
     pub editing: bool,
+    opened_this_frame: bool,
     pub anchor: Rect,
     pub bounds: Rect,
     draft: String,
@@ -70,6 +71,7 @@ impl Default for PanelState {
         Self {
             open: false,
             editing: false,
+            opened_this_frame: false,
             anchor: Rect::default(),
             bounds: Rect::default(),
             draft: String::new(),
@@ -100,6 +102,17 @@ impl PanelState {
     }
     pub(crate) fn waiting(&self) -> bool {
         matches!(self.applying, Some((_, None))) || self.job.as_ref().is_some_and(|j| !j.append)
+    }
+    pub(crate) fn should_dismiss(&mut self, ctx: &Context) -> bool {
+        if std::mem::take(&mut self.opened_this_frame) {
+            return false;
+        }
+        self.open
+            && ctx.input.released
+            && ctx
+                .input
+                .pointer
+                .is_some_and(|p| !self.bounds.contains(p) && !self.anchor.contains(p))
     }
     pub fn cancel(&mut self) {
         if self.feed == Feed::Thinking {
@@ -664,6 +677,7 @@ impl Desk {
     }
     pub fn open_dj(&mut self) {
         self.dj.open = true;
+        self.dj.opened_this_frame = true;
         self.v.search_history_open = false;
         self.v.menu = None;
     }
@@ -681,6 +695,7 @@ impl Desk {
     fn dj_close(&mut self) {
         self.dj.open = false;
         self.dj.editing = false;
+        self.dj.opened_this_frame = false;
     }
     pub fn dj_escape(&mut self, ctx: &mut Context) {
         self.dj_close();
@@ -1180,13 +1195,7 @@ impl Desk {
     /// Closes the panel when a click lands outside it. The click that hit a
     /// player control is allowed to complete first.
     pub fn dj_dismiss(&mut self, ctx: &mut Context) {
-        if self.dj.open
-            && ctx.input.released
-            && ctx
-                .input
-                .pointer
-                .is_some_and(|p| !self.dj.bounds.contains(p) && !self.dj.anchor.contains(p))
-        {
+        if self.dj.should_dismiss(ctx) {
             self.dj_close()
         }
     }
@@ -1318,4 +1327,30 @@ pub fn artwork(ui: &mut Ui, a: Rect, audio: &PlayerState) {
         )
     };
     mark::logo(ui, a.center(), size * 0.74, time, level);
+}
+
+#[cfg(test)]
+mod dismiss_tests {
+    use super::*;
+
+    #[test]
+    fn dj_opened_from_outside_click_survives_same_frame_dismiss() {
+        let mut dj = PanelState::default();
+        let mut ctx = Context::new();
+        dj.anchor = rect(1000., 14., 36., 36.);
+        dj.bounds = rect(700., 58., 452., 380.);
+        ctx.input.released = true;
+        ctx.input.pointer = Some(vec2(120., 300.));
+
+        dj.open = true;
+        dj.opened_this_frame = true;
+        assert!(
+            !dj.should_dismiss(&ctx),
+            "same-frame release from library click must not close DJ"
+        );
+        assert!(
+            dj.should_dismiss(&ctx),
+            "subsequent outside release must close DJ"
+        );
+    }
 }

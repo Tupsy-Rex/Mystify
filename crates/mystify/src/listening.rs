@@ -334,10 +334,6 @@ impl Desk {
             tr("Stored on this device for this account"), |this, ui| {
                 if this.setting_switch(ui, tr("Remember local listening"), !this.extra.no_local_history) {
                     this.extra.no_local_history = !this.extra.no_local_history;
-                    if !cfg!(any(test, feature = "lab")) {
-                        // Configuring session persistence resets the player's recent tracks.
-                        this.extra.everyday.configure_sessions(&this.player, &this.jobs.user, this.extra.no_local_history);
-                    }
                     let log = &mut this.v.listening;
                     let recent = if this.extra.no_local_history { log.checkpoint(); Vec::new() } else { log.recent() };
                     this.player.send(PlayerCommand::SetRecentTracks(recent));
@@ -346,8 +342,8 @@ impl Desk {
                 settings::setting_hint(ui, tr("Keep up to 100,000 plays for your timeline, statistics and shuffle. Turning this off stops new entries and keeps existing ones."));
                 if action(ui, tr("Open listening history"), Icon::Clock, false) { this.go(Route::Listening); }
                 if this.v.listening.confirm_clear {
-                    para(ui, tr("Permanently delete this account’s local listening history, statistics and saved sessions?"));
-                    if action(ui, tr("Delete history and sessions"), Icon::Trash, true) {
+                    para(ui, tr("Permanently delete this account’s local listening history and statistics?"));
+                    if action(ui, tr("Delete history"), Icon::Trash, true) {
                         this.v.listening.clear(this.local.playback_generation);
                         this.extra.played.clear();
                         this.v.played_last = this.local.now_playing.as_ref().map(|t| t.uri.clone()).unwrap_or_default();
@@ -355,7 +351,7 @@ impl Desk {
                         this.save();
                     }
                     if action(ui, tr("Cancel"), Icon::Close, false) { this.v.listening.confirm_clear = false; }
-                } else if action(ui, tr("Clear history and sessions"), Icon::Trash, false) {
+                } else if action(ui, tr("Clear history"), Icon::Trash, false) {
                     this.v.listening.confirm_clear = true;
                 }
                 if let Some(error) = this.v.listening.error { para(ui, tr(error)); }
@@ -363,17 +359,12 @@ impl Desk {
     }
 
     fn clear_saved_sessions(&self) {
-        // When recording is off, the session writer is detached. Briefly attach it
-        // so the same ordered player commands erase the stored sessions as well.
-        let attach =
-            self.extra.no_local_history && !self.jobs.user.trim().is_empty() && !cfg!(any(test, feature = "lab"));
-        if attach {
-            self.extra.everyday.configure_sessions(&self.player, &self.jobs.user, false);
-        }
         self.player.send(PlayerCommand::SetRecentTracks(Vec::new()));
         self.player.send(PlayerCommand::ClearSessions);
-        if attach {
-            self.extra.everyday.configure_sessions(&self.player, &self.jobs.user, true);
+        if !self.jobs.user.trim().is_empty() && !cfg!(any(test, feature = "lab")) {
+            let path = user_data::data_dir()
+                .join(format!("sessions-{}.json", listening::account_key(&self.jobs.user)));
+            let _ = std::fs::remove_file(path);
         }
     }
 }

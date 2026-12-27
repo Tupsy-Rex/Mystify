@@ -9,6 +9,9 @@ pub use files::{folder, is_own, Library, PICTURE};
 
 pub const FONT: &str = "Spotify Mix UI";
 pub const TITLE_FONT: &str = "Spotify Mix UI Title";
+/// The Cyrillic letters of both are in families of their own.
+pub const CYRILLIC_FONT: &str = "Spotify Mix UI Cyrillic";
+pub const CYRILLIC_TITLE_FONT: &str = "Spotify Mix UI Title Cyrillic";
 
 /// The colors a theme is made of, from the darkest surface to the lightest text.
 #[derive(PartialEq)]
@@ -269,6 +272,9 @@ impl Desk {
         }
         self.own_themes(ui);
 
+        ui.space(6.);
+        self.desktop_settings(ui);
+
         // Custom background image (works in both Liquid Glass and Spotify themes).
         ui.space(6.);
         let bg_head = row(ui, 28.);
@@ -382,6 +388,29 @@ mod tests {
             check("grey text on cards", p.muted, p.raised, 4.5);
             check("accent on panels", p.accent, p.panel, 4.5);
             check("icon on the play button", p.base, p.accent, 4.5);
+        }
+    }
+
+    /// Yu Gothic of Windows is a font of medium weight with Cyrillic letters. One like it must not
+    /// take the menus over.
+    #[test]
+    fn medium_cyrillic_stays_in_the_font_of_the_app() {
+        let mut other = include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Bold.ttf").to_vec();
+        let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<_>>();
+        let (name, new) = (utf16("Spotify"), utf16("Another"));
+        while let Some(at) = other.windows(name.len()).position(|w| w == name) {
+            other[at..at + name.len()].copy_from_slice(&new);
+        }
+        let os2 = other.windows(4).position(|w| w == b"OS/2").unwrap() + 8;
+        let os2 = u32::from_be_bytes(other[os2..os2 + 4].try_into().unwrap()) as usize;
+        other[os2 + 4..os2 + 6].copy_from_slice(&500u16.to_be_bytes());
+
+        let mut ctx = Context::new();
+        ctx.text.add_font(other);
+        add_fonts(&mut ctx);
+        for text in ["Воспроизвести", "Запускать Mystify при входе в Windows", "Ой\u{301}, «ёж»…"] {
+            let regular = ctx.measure(text, 15., Weight::Regular);
+            assert_eq!(ctx.measure(text, 15., Weight::Medium), regular, "{text}");
         }
     }
 

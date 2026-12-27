@@ -511,8 +511,8 @@ impl Desk {
         self.v.expanded ^= true;
         if !self.v.expanded {
             self.v.fullscreen = false
-        } else if self.v.pane == Pane::Lyrics {
-            // The lyrics that were open in the inspector move into the big player.
+        } else if self.v.lyrics_open || self.v.pane == Pane::Lyrics {
+            // The lyrics that were open move into the big player.
             self.show_mode(1)
         }
     }
@@ -857,6 +857,7 @@ impl Desk {
             BarTool::Like => self.audio.now_playing.as_ref().is_some_and(|t| self.saved(&t.uri)),
             BarTool::Canvas => self.extra.canvas,
             BarTool::Full => self.v.fullscreen,
+            BarTool::Lyrics => self.v.lyrics_open || self.v.pane == Pane::Lyrics,
             _ => tool.info().2 == Some(self.v.pane),
         }
     }
@@ -944,7 +945,31 @@ impl Desk {
         }
     }
     /// Opens `pane` in the inspector, or closes it when it is open already.
+    /// Lyrics can stay open alongside Queue (and other side panes) in both layouts.
     pub fn flip(&mut self, pane: Pane) {
+        if pane == Pane::Lyrics {
+            if css::spotify() {
+                let was_open = self.v.lyrics_open || self.v.pane == Pane::Lyrics;
+                self.v.lyrics_open = !was_open;
+                if self.v.pane == Pane::Lyrics {
+                    self.v.pane = Pane::None;
+                }
+            } else if self.v.lyrics_open {
+                self.v.lyrics_open = false;
+            } else if self.v.pane == Pane::Lyrics {
+                self.v.pane = Pane::None;
+            } else if self.v.pane != Pane::None {
+                self.v.lyrics_open = true;
+            } else {
+                self.v.pane = Pane::Lyrics;
+            }
+            return;
+        }
+        if !css::spotify() && self.v.pane == Pane::Lyrics && pane == Pane::Queue {
+            self.v.lyrics_open = true;
+            self.v.pane = Pane::Queue;
+            return;
+        }
         self.v.pane = if self.v.pane == pane { Pane::None } else { pane };
         match self.v.pane {
             Pane::Connect => self.connect.refresh(),
@@ -1056,7 +1081,7 @@ impl Desk {
             self.v.search_history_open = false;
             self.dj.open = false;
             self.dj.editing = false;
-            if self.v.pane == Pane::Lyrics {
+            if self.v.lyrics_open || self.v.pane == Pane::Lyrics {
                 self.show_mode(1)
             }
             self.v.pane = Pane::None;
@@ -1126,25 +1151,40 @@ impl Desk {
                 self.player.send(group.clear_command())
             }
         }
-        let b = if flat { Rect::default() } else { row(ui, 32.) };
+        let b = if flat { Rect::default() } else { row(ui, 28.) };
         if !flat && b.intersects(&ui.clip) {
+            let right_pad = 10.;
+            let clear = tr("Clear");
+            let clear_w = if can_edit {
+                ui.ctx.measure(clear, 12.5, Weight::Semibold).x + 1.
+            } else {
+                0.
+            };
             text(
                 ui,
-                sub(b, 4., 2., b.width() - 82., 26.),
+                sub(
+                    b,
+                    4.,
+                    0.,
+                    (b.width() - clear_w - right_pad - if can_edit { 14. } else { 4. }).max(10.),
+                    b.height(),
+                ),
                 label,
                 13.,
                 Weight::Semibold,
                 MUTED,
             );
             if can_edit
-                && pill(
+                && link_text_ex(
                     ui,
                     ("clear", id),
-                    sub(b, b.width() - 64., 0., 64., 28.),
-                    tr("Clear"),
-                    None,
-                    false,
+                    sub(b, b.width() - right_pad - clear_w, 0., clear_w, b.height()),
+                    clear,
+                    12.5,
+                    Weight::Semibold,
+                    MUTED,
                 )
+                .0
             {
                 self.player.send(group.clear_command())
             }
@@ -1281,6 +1321,18 @@ impl Desk {
     }
     /// What comes next. The current track stays out, the player already shows it.
     pub fn queue(&mut self, ui: &mut Ui) {
+        let a = row(ui, 34.);
+        let mut tab = usize::from(self.v.queue_tab);
+        ui.in_rect("queue-tabs", a, |ui| {
+            ui.add(Segmented::new(&mut tab, &[tr("Next up"), tr("Recently played")]).width(a.width()))
+        });
+        if tab != usize::from(self.v.queue_tab) {
+            self.v.queue_tab = tab as u8;
+            self.v.queue_tab_at = ui.ctx.time
+        }
+        if tab == 1 {
+            return self.played_view(ui);
+        }
         let drop_area = ui.available().intersect(ui.clip);
         let dragging_songs = ui.ctx.dragged::<library::DraggedSongs>().is_some();
         let drop_over = dragging_songs

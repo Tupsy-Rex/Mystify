@@ -389,6 +389,10 @@ pub struct WindowBounds {
     pub width: f32,
     pub height: f32,
     pub maximized: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<i32>,
 }
 impl WindowBounds {
     pub fn sanitized(self) -> Option<Self> {
@@ -717,8 +721,14 @@ pub struct Extras {
     /// Readability dim overlay strength (0..=85%) applied over the custom background image.
     #[serde(default = "default_bg_dim")]
     pub custom_background_dim: u8,
+    /// The window is glass over the desktop.
+    #[serde(default)]
+    pub desktop: desktop::Preferences,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_bounds: Option<WindowBounds>,
+    /// Preferred monitor identifier at startup (`None` = remember last window position).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_monitor: Option<String>,
     /// Version the listener dismissed from the sidebar update banner.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub dismissed_update: String,
@@ -958,8 +968,12 @@ pub struct View {
     pub playlist_find_scroll_top: bool,
     pub playlist_find_query: String,
     pub playlist_find_matches: Option<(usize, usize)>,
+    pub playlist_refreshed: HashMap<Route, Instant>,
+    pub was_focused: bool,
     /// The button that the menu of sort orders and views grows from.
     pub library_sort: Rect,
+    /// The `⋯` button on the folded sidebar rail.
+    pub rail_more: Rect,
     /// The list that played last, and since when which ones did. Spotify learns that later.
     pub library_last: String,
     pub library_played: HashMap<String, String>,
@@ -997,6 +1011,10 @@ pub struct View {
     pub strip_inertia: Option<StripInertia>,
     /// The line of buttons in the head of a list, where the Spotify version puts its sort order.
     pub head_actions: Rect,
+    /// Full-page synced lyrics open independently of the right side panel (so Lyrics + Queue work together).
+    pub lyrics_open: bool,
+    /// Available displays (`(id, label)`) populated from the host window for Settings → General.
+    pub monitors: Vec<(String, String)>,
     /// What the sidebar showed last, and what fades out of it since `pane_at`.
     pub pane_seen: Option<Pane>,
     pub pane_prev: Option<Pane>,
@@ -1010,6 +1028,8 @@ pub struct View {
     pub readings: HashMap<String, Option<Arc<Vec<mystify_core::readings::LineReading>>>>,
     /// The song that went into the played ones last.
     pub played_last: String,
+    /// When the plays of the account were last asked for.
+    pub played_asked: Option<Instant>,
     /// The button the player menu grows from, also used by the expanded player.
     pub more: Rect,
     pub settings_find: settings::Find,
@@ -1114,6 +1134,7 @@ pub struct View {
     pub connect_prefetched: String,
     pub connect_pending: Option<(String, f64)>,
     pub connect_volume: Option<RemoteVolume>,
+    pub casting: casting::Casting,
     pub connect_active: Option<connect::DeviceView>,
     pub connect_prev_active: Option<connect::DeviceView>,
     pub connect_switch_at: f64,
@@ -1397,7 +1418,7 @@ pub fn sidebar_index(route: &Route) -> Option<usize> {
     match route {
         Route::Search(_) => Some(0),
         Route::Home(_) => Some(1),
-        Route::Recents(_) => Some(2),
+        Route::Listening | Route::Recents(_) => Some(2),
         Route::Files => Some(3),
         Route::Library(_) => Some(4),
         Route::Extensions(_) => Some(5),
@@ -1546,9 +1567,9 @@ mod tests {
         assert_eq!(legacy.close_behavior, CloseBehavior::MinimizeToTray);
         assert!(!legacy.close_behavior_v2);
         assert_eq!(extras.window_bounds, None);
-        assert!(WindowBounds { width: 1200., height: 800., maximized: false }.sanitized().is_some());
-        assert!(WindowBounds { width: 100., height: 800., maximized: false }.sanitized().is_none());
-        assert!(WindowBounds { width: f32::NAN, height: 800., maximized: false }.sanitized().is_none());
+        assert!(WindowBounds { width: 1200., height: 800., maximized: false, x: Some(100), y: Some(50) }.sanitized().is_some());
+        assert!(WindowBounds { width: 100., height: 800., maximized: false, ..Default::default() }.sanitized().is_none());
+        assert!(WindowBounds { width: f32::NAN, height: 800., maximized: false, ..Default::default() }.sanitized().is_none());
         assert_eq!(extras.audio_quality, AudioQuality::Auto);
         assert_eq!(extras.artwork, ArtworkQuality::Default);
         assert_eq!(extras.language, None);

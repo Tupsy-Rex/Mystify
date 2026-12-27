@@ -36,7 +36,11 @@ impl Word {
 /// How long line `n` lasts.
 pub fn interval(l: &lyrics::Lyrics, n: usize, duration: u64) -> u64 {
     let x = &l.lines[n];
-    let next = l.lines.get(n + 1).map(|p| p.start_ms).unwrap_or(duration);
+    let next = if x.is_background {
+        l.lines.get(n + 1).map(|p| p.start_ms).unwrap_or(duration)
+    } else {
+        l.lines[n + 1..].iter().find(|p| !p.is_background).map(|p| p.start_ms).unwrap_or(duration)
+    };
     x.end_ms.filter(|ms| *ms > x.start_ms).unwrap_or(next).min(next).saturating_sub(x.start_ms).max(1)
 }
 /// Chinese and Japanese are written without spaces. There every letter stands on its own.
@@ -45,26 +49,30 @@ fn dense(c: char) -> bool {
 }
 /// The words of a line that lasts `length`. Without timings they share it by their length.
 pub fn words(line: &lyrics::LyricLine, length: u64) -> Vec<Word> {
-    let text = &line.words;
+    words_from(&line.words, line.start_ms, &line.syllables, length)
+}
+
+/// Builds karaoke [`Word`] spans for either a lead line or a supporting vocal line.
+pub fn words_from(text: &str, start_ms: u64, syllables: &[lyrics::Syllable], length: u64) -> Vec<Word> {
     let begins = |at: usize| text[..at].chars().next_back().is_none_or(char::is_whitespace);
     let mut out: Vec<Word> = Vec::new();
     let word = |start, from| Word { start, end: 0, from, until: 0, cues: vec![(start, from)], letters: 0 };
-    let mut last = line.start_ms + length;
-    if line.syllables.is_empty() {
+    let mut last = start_ms + length;
+    if syllables.is_empty() {
         let sung = (length as f32 * 0.9).min(LONGEST as f32);
         let all = text.chars().count().max(1) as f32;
-        last = line.start_ms + sung as u64;
-        let mut last = ' ';
+        last = start_ms + sung as u64;
+        let mut prev = ' ';
         for (n, (at, c)) in text.char_indices().enumerate() {
-            let before = std::mem::replace(&mut last, c);
+            let before = std::mem::replace(&mut prev, c);
             if !c.is_whitespace() && (begins(at) || dense(c) || dense(before) && c.is_alphanumeric()) {
-                out.push(word(at, line.start_ms + (sung * n as f32 / all) as u64))
+                out.push(word(at, start_ms + (sung * n as f32 / all) as u64))
             }
         }
     } else {
         // Japanese and Chinese have no spaces, so there every cue counts.
         let spaced = text.trim().contains(char::is_whitespace);
-        for c in &line.syllables {
+        for c in syllables {
             match out.last_mut() {
                 Some(w) if spaced && !begins(c.start) => w.cues.push((c.start, c.start_ms)),
                 _ => out.push(word(c.start, c.start_ms)),
@@ -79,8 +87,8 @@ pub fn words(line: &lyrics::LyricLine, length: u64) -> Vec<Word> {
         let cue = w.cues.last().map_or(w.from, |c| c.1);
         // Without an end the word may be followed by a pause that is not part of it.
         let guess = cue + 500 + 350 * w.letters as u64;
-        let end = line.syllables.iter().find(|s| s.start_ms == cue).and_then(|s| s.end_ms).filter(|e| *e > cue);
-        w.until = if line.syllables.is_empty() { limit } else { end.unwrap_or(guess).min(limit) }.max(cue + 1)
+        let end = syllables.iter().find(|s| s.start_ms == cue).and_then(|s| s.end_ms).filter(|e| *e > cue);
+        w.until = if syllables.is_empty() { limit } else { end.unwrap_or(guess).min(limit) }.max(cue + 1)
     }
     out
 }
@@ -183,19 +191,25 @@ fn silent(words: &str) -> bool {
     !words.chars().any(|c| !c.is_whitespace() && !matches!(c, '♪' | '♫' | '♩' | '♬' | '•' | '·'))
 }
 pub fn rows(l: &lyrics::Lyrics, duration: u64) -> Vec<Row> {
+    let visible: Vec<usize> = (0..l.lines.len()).collect();
     let line = |i: usize, words: Vec<Word>| Row { line: Some(i), from: l.lines[i].start_ms, until: l.lines[i].start_ms + interval(l, i, duration), words };
     if l.sync_type == "UNSYNCED" {
-        return (0..l.lines.len()).map(|i| line(i, Vec::new())).collect();
+        return visible.into_iter().map(|i| line(i, Vec::new())).collect();
     }
-    let mut out: Vec<Row> = Vec::with_capacity(l.lines.len() + 4);
+    let mut out: Vec<Row> = Vec::with_capacity(visible.len() + 4);
     let mut end = 0;
-    for (i, x) in l.lines.iter().enumerate() {
+    for (pos, &i) in visible.iter().enumerate() {
+        let x = &l.lines[i];
         let quiet = silent(&x.words);
-        let until = if quiet { l.lines.get(i + 1).map_or(duration, |n| n.start_ms) } else { x.start_ms };
+        let until = if quiet {
+            visible.get(pos + 1).map_or(duration, |&n| l.lines[n].start_ms)
+        } else {
+            x.start_ms
+        };
         // Joins the pause before a line of notes with what that stands for.
         let from = if quiet && until.saturating_sub(end) < 9000 { end.max(out.last().map_or(0, |r| r.from)) } else if quiet { x.start_ms } else { end };
         // Where a line without timings ends is only a guess.
-        let guessed = i > 0 && !quiet && l.lines[i - 1].syllables.is_empty();
+        let guessed = pos > 0 && !quiet && l.lines[visible[pos - 1]].syllables.is_empty();
         let least = if out.is_empty() { 2000 } else if guessed { 6000 } else { 3000 };
         if until.saturating_sub(from) >= least && !out.last().is_some_and(|r| r.line.is_none()) {
             out.push(Row { line: None, from, until, words: Vec::new() })
@@ -210,6 +224,69 @@ pub fn rows(l: &lyrics::Lyrics, duration: u64) -> Vec<Row> {
         }
     }
     out
+}
+
+/// Focuses the latest started row, holding an earlier lead until both its
+/// explicit lead word end and attached backing word end have finished.
+pub fn focused_row(rows: &[Row], l: &lyrics::Lyrics, now: u64) -> Option<usize> {
+    let latest = rows.partition_point(|r| r.from <= now).checked_sub(1)?;
+    let latest_is_lead = rows[latest].line.is_some_and(|i| !l.lines[i].is_background);
+    if latest_is_lead {
+        return Some(latest);
+    }
+    for idx in 0..latest {
+        if rows[idx].from > now {
+            break;
+        }
+        let Some(line_idx) = rows[idx].line else { continue };
+        let line = &l.lines[line_idx];
+        let lead_end = line.syllables.last().and_then(|s| s.end_ms);
+        let bg_end = line.background_syllables.last().and_then(|s| s.end_ms);
+        if lead_end.is_some_and(|e| e > now) || bg_end.is_some_and(|e| e > now) {
+            return Some(idx);
+        }
+    }
+    Some(latest)
+}
+
+fn supporting_window(syls: &[lyrics::Syllable]) -> Option<(u64, u64)> {
+    let first = syls.first()?;
+    let last = syls.last()?;
+    let end = last.end_ms.filter(|&e| e > last.start_ms).unwrap_or(last.start_ms + 500);
+    Some((first.start_ms, end))
+}
+
+/// Text, time window, and karaoke word spans for an attached supporting vocal on `line`.
+pub fn attached_supporting_words(line: &lyrics::LyricLine) -> Option<(&str, Option<(u64, u64)>, Vec<Word>)> {
+    let text = line.background_words.as_deref()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let window = supporting_window(&line.background_syllables);
+    let words = if let Some((start, end)) = window {
+        words_from(text, start, &line.background_syllables, end.saturating_sub(start).max(1))
+    } else {
+        Vec::new()
+    };
+    Some((text, window, words))
+}
+
+/// Milliseconds until the next timed supporting vocal begins or ends after `now`.
+pub fn next_supporting_transition(l: &lyrics::Lyrics, now: u64) -> Option<u64> {
+    let mut next: Option<u64> = None;
+    for line in &l.lines {
+        let syls = if line.is_background { &line.syllables } else { &line.background_syllables };
+        let Some((start, end)) = supporting_window(syls) else { continue };
+        let dt = if now < start {
+            start - now
+        } else if now < end {
+            end - now
+        } else {
+            continue;
+        };
+        next = Some(next.map_or(dt, |cur| cur.min(dt)));
+    }
+    next
 }
 
 #[cfg(test)]
@@ -295,4 +372,60 @@ mod tests {
         let unsynced = lyrics::Lyrics { sync_type: "UNSYNCED".into(), ..l };
         assert_eq!(rows(&unsynced, 40_000).len(), 5);
     }
+
+    #[test]
+    fn focus_holds_lead_until_supporting_vocals_finish() {
+        let mut a = line("Lead A", 15_902, vec![cue(0, 15_902, Some(16_564))]);
+        a.background_words = Some("Harmony A".into());
+        a.background_syllables = vec![cue(0, 16_732, Some(17_660))];
+        let b = line("Lead B", 17_669, vec![cue(0, 17_669, Some(18_330))]);
+        let mut c = line("Lead C", 35_223, vec![cue(0, 35_223, Some(36_282))]);
+        c.background_words = Some("Harmony C".into());
+        c.background_syllables = vec![cue(0, 36_421, Some(36_739))];
+        let d = line("Lead D", 36_711, vec![cue(0, 36_711, Some(38_090))]);
+        let l = lyrics::Lyrics { sync_type: "LINE_SYNCED".into(), lines: vec![a, b, c, d], ..Default::default() };
+        let r = rows(&l, 40_000);
+        let row_line = |now| focused_row(&r, &l, now).and_then(|idx| r[idx].line);
+        assert_eq!(row_line(17_000), Some(0));
+        assert_eq!(row_line(17_659), Some(0));
+        assert_eq!(row_line(17_669), Some(1));
+        assert_eq!(row_line(36_710), Some(2));
+        assert_eq!(row_line(36_720), Some(3));
+        assert_eq!(row_line(36_739), Some(3));
+        // Backward seek recomputes purely from time.
+        assert_eq!(row_line(16_500), Some(0));
+    }
+
+    #[test]
+    fn standalone_supporting_vocals_stay_visible_in_rows() {
+        let mut bg = line("Quiet backing voice", 17_000, vec![cue(0, 17_000, Some(21_000))]);
+        bg.is_background = true;
+        let l = lyrics::Lyrics {
+            sync_type: "LINE_SYNCED".into(),
+            lines: vec![
+                line("Starting to fade", 15_000, vec![]),
+                bg,
+                line("Next main lyric", 19_000, vec![]),
+            ],
+            ..Default::default()
+        };
+        let r = rows(&l, 25_000);
+        let indices: Vec<usize> = r.iter().filter_map(|row| row.line).collect();
+        assert_eq!(indices, vec![0, 1, 2]);
+        assert_eq!(next_supporting_transition(&l, 16_000), Some(1_000));
+        assert_eq!(next_supporting_transition(&l, 18_000), Some(3_000));
+    }
+
+    #[test]
+    fn attached_supporting_words_builds_karaoke_spans() {
+        let mut a = line("And pump it", 15_902, vec![cue(0, 15_902, Some(16_564))]);
+        a.background_words = Some("(Louder)".into());
+        a.background_syllables = vec![cue(0, 16_732, Some(17_660))];
+        let (text, window, w) = attached_supporting_words(&a).unwrap();
+        assert_eq!(text, "(Louder)");
+        assert_eq!(window, Some((16_732, 17_660)));
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].from, 16_732);
+    }
+
 }

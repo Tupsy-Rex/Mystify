@@ -24,9 +24,9 @@ pub struct DraggedLibraryItem {
     pub art: ImageSet,
 }
 
-/// Only real Spotify tracks can be dropped into playlists or Liked Songs.
+/// Real Spotify tracks and local audio files can be dragged into playlists (or queue).
 pub fn can_drag_track(t: &Track) -> bool {
-    t.uri.starts_with("spotify:track:")
+    t.uri.starts_with("spotify:track:") || local_files::is_local_uri(&t.uri)
 }
 
 /// Whether a sidebar library item accepts dropped songs.
@@ -302,7 +302,7 @@ impl Desk {
     fn places(&self) -> [(Icon, &'static str, Route, bool); 3] {
         [
             (Icon::Home, "Home", Route::home(), matches!(self.route, Route::Home(_))),
-            (Icon::Clock, "Recents", Route::Recents(0), matches!(self.route, Route::Recents(_))),
+            (Icon::Clock, "History", Route::Listening, self.route == Route::Listening),
             (Icon::Folder, "Local files", Route::Files, self.route == Route::Files),
         ]
     }
@@ -497,6 +497,9 @@ impl Desk {
     pub fn sort_id() -> Id {
         Id::new("library-sort")
     }
+    pub fn rail_menu_id() -> Id {
+        Id::new("rail-more")
+    }
     pub fn sort_button(&mut self, ui: &mut Ui, a: Rect, label: &str) {
         self.v.library_sort = a;
         let on = ui.ctx.popup_open(Self::sort_id());
@@ -537,6 +540,109 @@ impl Desk {
                 self.save()
             }
         })
+    }
+    /// Secondary navigation and sidebar actions tucked behind `⋯` on the folded rail.
+    pub fn rail_menu(&mut self, ctx: &mut Context) {
+        let id = Self::rail_menu_id();
+        let anchor = std::mem::take(&mut self.v.rail_more);
+        if anchor.width() < 1. && ctx.popup_open(id) {
+            ctx.set_popup(id, false)
+        }
+        let at = Some(vec2(anchor.right() + 19., anchor.top()));
+        let interactive = ctx.popup_open(id);
+        let mut close = false;
+        rust_glass::widgets::popup::popup_at(ctx, id, anchor, at, 208., |ui| {
+            ui.enabled &= interactive;
+            if ui
+                .add(
+                    MenuItem::new(tr("Library"))
+                        .icon(Icon::Library)
+                        .checked(matches!(self.route, Route::Library(_))),
+                )
+                .clicked()
+            {
+                self.visit(Route::library());
+                close = true;
+            }
+            if ui
+                .add(
+                    MenuItem::new(tr("History"))
+                        .icon(Icon::Clock)
+                        .checked(self.route == Route::Listening),
+                )
+                .clicked()
+            {
+                self.visit(Route::Listening);
+                close = true;
+            }
+            if ui
+                .add(
+                    MenuItem::new(tr("Local files"))
+                        .icon(Icon::Folder)
+                        .checked(self.route == Route::Files),
+                )
+                .clicked()
+            {
+                self.visit(Route::Files);
+                close = true;
+            }
+            if ui
+                .add(
+                    MenuItem::new(tr("Extensions"))
+                        .icon(Icon::Layers)
+                        .checked(matches!(self.route, Route::Extensions(_))),
+                )
+                .clicked()
+            {
+                self.visit(Route::extensions());
+                close = true;
+            }
+            if self.dj_access == Some(true)
+                && ui
+                    .add(
+                        MenuItem::new(tr("DJ X"))
+                            .icon(Icon::Sparkles)
+                            .checked(self.dj.open),
+                    )
+                    .clicked()
+            {
+                self.open_dj();
+                close = true;
+            }
+            let sep = row(ui, 9.);
+            ui.painter().fill(
+                sub(sep, 10., 4., (sep.width() - 20.).max(1.), 1.),
+                0.5,
+                Color::white(0.10),
+            );
+            if !self.v.library_stuck
+                && ui
+                    .add(MenuItem::new(tr("Open library")).icon(Icon::Sidebar))
+                    .clicked()
+            {
+                self.fold_library(false);
+                close = true;
+            }
+            let pin_label = if self.extra.auto_hide_sidebar {
+                tr("Pin sidebar")
+            } else {
+                tr("Auto-hide sidebar")
+            };
+            if ui
+                .add(
+                    MenuItem::new(pin_label)
+                        .icon(Icon::Pin)
+                        .checked(self.extra.auto_hide_sidebar),
+                )
+                .clicked()
+            {
+                self.toggle_auto_hide_sidebar();
+                close = true;
+            }
+        });
+        if close {
+            ctx.set_popup(id, false);
+        }
     }
     /// Filters for the kinds the library has, in as many lines as they need. Returns their height.
     pub fn kinds(&mut self, ui: &mut Ui, a: Rect) -> f32 {
@@ -724,7 +830,11 @@ impl Desk {
                 vec2(224., 42.),
             );
         }
-        let dragging_songs = ui.ctx.dragged::<DraggedSongs>().is_some() && can_accept_song_drop(i);
+        let dragging_songs = ui.ctx.dragged::<DraggedSongs>().is_some_and(|d| {
+            can_accept_song_drop(i)
+                && (i.kind != LibraryKind::LikedSongs
+                    || d.tracks.iter().any(|t| !local_files::is_local_uri(&t.uri)))
+        });
         let dragged_lib = ui.ctx.dragged::<DraggedLibraryItem>();
         let can_drop_lib = dragged_lib
             .as_ref()
@@ -866,52 +976,61 @@ impl Desk {
     /// The library folded to covers. A press on its edge opens it again.
     pub fn rail(&mut self, ui: &mut Ui, history: bool) {
         let a = ui.available();
-        let all = (Icon::Library, "Library", Route::library(), matches!(self.route, Route::Library(_)));
-        let ext = (Icon::Layers, "Extensions", Route::extensions(), matches!(self.route, Route::Extensions(_)));
-        let places = self.places().into_iter().chain([all, ext]);
-        let mut y = 16.;
+        let mut y = 12.;
         self.me(ui, sub(a, a.width() * 0.5 - 15., y, 30., 30.));
         if history {
-            self.history_buttons(ui, sub(a, a.width() * 0.5 - 28., y + 34., 56., 30.));
-            y += 70.;
+            self.history_buttons(ui, sub(a, a.width() * 0.5 - 28., y + 34., 56., 28.));
+            y += 66.;
         } else {
-            y += 42.;
+            y += 38.;
         }
-        for (n, (i, label, route, on)) in places.enumerate() {
-            let b = sub(a, a.width() * 0.5 - 22., y + n as f32 * 36., 44., 34.);
-            let (r, h) = hit(ui, label, b, tr(label));
-            let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP);
-            ui.painter().fill(b, 12., Color::white(0.14 * t + 0.07 * h * (1. - t)));
-            ui.painter().icon(b.center(), 19., i, muted_color().lerp(WHITE, h.max(t)));
-            if r.hovered {
-                beside(ui, r.id, b, tr(label))
-            }
-            if r.clicked() {
-                self.visit(route)
-            }
+        let home_on = matches!(self.route, Route::Home(_));
+        let home = sub(a, a.width() * 0.5 - 22., y, 44., 32.);
+        let (r, h) = hit(ui, "Home", home, tr("Home"));
+        let t = ui.ctx.animate_bool(r.id.with("on"), home_on, Tuning::SNAP);
+        ui.painter().fill(home, 12., Color::white(0.14 * t + 0.07 * h * (1. - t)));
+        ui.painter().icon(home.center(), 19., Icon::Home, muted_color().lerp(WHITE, h.max(t)));
+        if r.hovered {
+            beside(ui, r.id, home, tr("Home"))
         }
-        y += 180.;
-        let tip = if self.extra.auto_hide_sidebar {
-            tr("Pin sidebar")
-        } else {
-            tr("Auto-hide sidebar")
-        };
-        if icon(
-            ui,
-            "auto-hide-sidebar",
-            sub(a, a.width() * 0.5 - 17., y + 2., 34., 34.),
-            Icon::Pin,
-            tip,
-            self.extra.auto_hide_sidebar,
-        ) {
-            self.toggle_auto_hide_sidebar();
+        if r.clicked() {
+            self.visit(Route::home())
+        }
+        y += 36.;
+
+        let more = sub(a, a.width() * 0.5 - 22., y, 44., 32.);
+        self.v.rail_more = more;
+        let menu_open = ui.ctx.popup_open(Self::rail_menu_id());
+        let more_on = menu_open
+            || matches!(
+                self.route,
+                Route::Library(_) | Route::Listening | Route::Files | Route::Extensions(_)
+            );
+        let (mr, mh) = hit(ui, "rail-more-btn", more, tr("More"));
+        let mt = ui.ctx.animate_bool(mr.id.with("on"), more_on, Tuning::SNAP);
+        ui.painter().fill(more, 12., Color::white(0.14 * mt + 0.07 * mh * (1. - mt)));
+        ui.painter().icon(
+            more.center(),
+            19.,
+            Icon::Ellipsis,
+            muted_color().lerp(WHITE, mh.max(mt)),
+        );
+        if mr.hovered && !menu_open {
+            beside(ui, mr.id, more, tr("More"))
+        }
+        if mr.clicked() {
+            ui.ctx.toggle_popup(Self::rail_menu_id())
         }
         y += 38.;
-        self.dj_button(sub(a, a.width() * 0.5 - 17., y + 2., 34., 34.));
-        if self.dj_access == Some(true) {
-            y += 40.
-        }
-        self.items(ui, Rect { min: vec2(a.left(), a.top() + y + 8.), max: a.max }, true)
+
+        ui.painter().fill(
+            rect(a.center().x - 13., a.top() + y, 26., 1.),
+            0.5,
+            Color::white(0.10),
+        );
+        y += 6.;
+        self.dj_button(rect(-99., -99., 32., 32.));
+        self.items(ui, Rect { min: vec2(a.left(), a.top() + y), max: a.max }, true)
     }
     /// The library as covers, for people who search by eye. It follows the filters of the column.
     pub fn library_page(&mut self, ui: &mut Ui, route: &Route) {
@@ -968,7 +1087,9 @@ impl Desk {
         }
     }
     pub fn current(&self, u: &str) -> bool {
-        self.audio.now_playing.as_ref().is_some_and(|t| t.uri == u)
+        self.audio.now_playing.as_ref().is_some_and(|t| {
+            t.uri == u || (local_files::is_local_uri(u) && local_files::same_track_uri(u, t))
+        })
     }
     pub fn playing(&self, u: &str) -> bool {
         self.audio.is_playing() && (self.current(u) || self.audio.is_context_active(u))
@@ -1064,6 +1185,11 @@ impl Desk {
             return;
         }
         if item.kind == LibraryKind::LikedSongs {
+            tracks.retain(|t| !local_files::is_local_uri(&t.uri));
+            if tracks.is_empty() {
+                ctx.toast(Some(Icon::Info), tr("Local files can only be added to playlists"));
+                return;
+            }
             tracks.retain(|t| !self.saved(&t.uri));
             if tracks.is_empty() {
                 ctx.toast(Some(Icon::Info), tr("Already in Liked Songs"));
@@ -1079,7 +1205,7 @@ impl Desk {
             return;
         }
         let route = Route::item(&item.uri);
-        let existing: HashSet<String> = self
+        let existing: Vec<String> = self
             .pages
             .get(&route)
             .and_then(|p| match p.as_ref() {
@@ -1089,7 +1215,7 @@ impl Desk {
             .unwrap_or_default();
         if tracks.len() == 1 {
             let track = tracks.into_iter().next().unwrap();
-            if existing.contains(&track.uri) {
+            if existing.iter().any(|u| local_files::same_track_uri(u, &track)) {
                 self.popup(
                     ctx,
                     Menu::PlaylistAdd(item.clone(), Box::new(track), menus::AddCheck::Duplicate),
@@ -1103,7 +1229,7 @@ impl Desk {
             return;
         }
         if !existing.is_empty() {
-            tracks.retain(|t| !existing.contains(&t.uri));
+            tracks.retain(|t| !existing.iter().any(|u| local_files::same_track_uri(u, t)));
         }
         if tracks.is_empty() {
             ctx.toast(Some(Icon::Info), tr("Already in playlist"));

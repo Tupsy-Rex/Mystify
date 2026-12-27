@@ -1011,7 +1011,7 @@ impl Updater {
         }
         let release = self.offer.clone().unwrap();
         let screen = ctx.screen;
-        let area = Rect::from_center_size(screen.center(), vec2(446., 274.));
+        let area = Rect::from_center_size(screen.center(), vec2(440., 260.));
         let layer = ctx.layer(Id::new("update-modal-scrim"), Order::Modal);
         ctx.interact(
             Id::new("update-modal-block"),
@@ -1033,6 +1033,9 @@ impl Updater {
         let downloading = self.transfer.is_some();
         let ready = self.ready.is_some();
         let failed = self.failed.is_some();
+        if open && !downloading && ctx.input.take_key(Key::Escape) {
+            clicked_secondary = true;
+        }
         let fraction = self
             .offer
             .as_ref()
@@ -1050,32 +1053,19 @@ impl Updater {
         Panel::new(("update-modal", self.opened.to_bits()), panel_rect)
             .presence(t)
             .order(Order::Popup)
-            .padding(0.)
+            .padding(26.)
             .corner(30.)
             .show(ctx, |ui| {
                 ui.opacity = t;
-                let full = ui.available();
-                ui.painter().gradient(
-                    full,
-                    30.,
-                    Color::hex(0x2a335f).fade(0.76),
-                    Color::hex(0x0b0c1a).fade(0.86),
-                    vec2(0.16, 1.),
-                );
-                ui.painter().stroke(full, 30., 1., Color::white(0.17));
-                // Soft top highlight like the FearLink update glass.
-                ui.painter().gradient(
-                    rect(full.left() + 28., full.top() + 1., full.width() - 56., 70.),
-                    0.,
-                    Color::hex(0x7b9aff).fade(0.10),
-                    Color::TRANSPARENT,
-                    vec2(0., 1.),
-                );
+                let a = ui.available();
+                if ui.ctx.theme.flat.is_some() {
+                    ui.painter().stroke(a.expand(26.), 8., 1., Color::white(0.08));
+                }
                 center(
                     ui,
-                    sub(full, 16., 24., full.width() - 32., 40.),
+                    sub(a, 0., 2., a.width(), 36.),
                     tr("Update Available"),
-                    27.,
+                    25.,
                     Weight::Bold,
                     WHITE,
                 );
@@ -1107,11 +1097,11 @@ impl Updater {
                 };
                 center(
                     ui,
-                    sub(full, 16., 66., full.width() - 32., 24.),
+                    sub(a, 0., 40., a.width(), 22.),
                     &detail,
-                    14.5,
+                    14.,
                     Weight::Medium,
-                    Color::white(0.64),
+                    MUTED,
                 );
                 let primary_label = if downloading {
                     if paused {
@@ -1128,7 +1118,7 @@ impl Updater {
                 };
                 clicked_primary = update_primary(
                     ui,
-                    sub(full, 26., 112., full.width() - 52., 58.),
+                    sub(a, 0., 84., a.width(), 50.),
                     primary_label,
                     downloading,
                     fraction,
@@ -1136,13 +1126,11 @@ impl Updater {
                 );
                 let secondary = if downloading {
                     tr("Cancel")
-                } else if ready {
-                    tr("Not Now")
                 } else {
                     tr("Not Now")
                 };
-                clicked_secondary =
-                    update_secondary(ui, sub(full, 26., 188., full.width() - 52., 52.), secondary);
+                clicked_secondary |=
+                    update_secondary(ui, sub(a, 0., 146., a.width(), 46.), secondary);
             });
         if clicked_primary && open {
             if let Some(t) = &self.transfer {
@@ -1189,9 +1177,10 @@ pub(super) fn update_primary(
         .ctx
         .animate_bool(id.with("collapse"), downloading, Tuning::new(0.32, 1.0))
         .clamp(0., 1.);
+    let side = slot.height();
     let r = Rect::from_center_size(
         slot.center(),
-        vec2(slot.width() + (58. - slot.width()) * t, 58. - 4. * t),
+        vec2(slot.width() + (side - slot.width()) * t, side - 2. * t),
     );
     let response = ui.interact(id, r, Sense::Click);
     if ui.enabled {
@@ -1223,9 +1212,17 @@ pub(super) fn update_primary(
         ui.ctx.request_repaint();
     }
     let body = r.shrink(press * 1.5);
+    let flat = ui.ctx.theme.flat.is_some();
     let theme = css::active();
     let op = theme.button_opacity.unwrap_or(1.0);
     let fg = theme.button_active_color.unwrap_or(Color::WHITE).fade(op);
+    let hover_tint = |c: Color| {
+        if flat && c.luma() > 0.85 {
+            c.lerp(Color::hex(0xe2e2e2), hover * 0.6)
+        } else {
+            c.lerp(Color::white(c.a), hover * 0.14)
+        }
+    };
     {
         let mut p = ui.painter();
         if t < 0.98 {
@@ -1233,26 +1230,38 @@ pub(super) fn update_primary(
             let default_bottom = Color::hex(0x2f70f2).lerp(Color::hex(0x4e92ff), hover);
             let base = theme
                 .button_active_bg
-                .map(|c| c.lerp(Color::white(c.a), hover * 0.14))
+                .map(hover_tint)
                 .unwrap_or(default_base)
                 .fade(op);
             let bottom = theme
                 .button_active_bg_bottom
                 .or(theme.button_active_bg)
-                .map(|c| c.lerp(Color::white(c.a), hover * 0.14))
+                .map(hover_tint)
                 .unwrap_or(default_bottom)
                 .fade(op);
-            let glow = theme
-                .button_active_bg
-                .unwrap_or(Color::hex(0x3f7dff))
-                .fade((0.28 + 0.12 * hover) * (1. - t) * op);
-            let border = theme
-                .button_border
-                .unwrap_or_else(|| Color::white(0.18 * (1. - t)))
-                .fade(op);
-            p.shadow(body, Corner::Capsule, 15., glow);
+            if !flat {
+                let glow = if base.luma() < 0.85 {
+                    theme
+                        .button_active_bg
+                        .unwrap_or(Color::hex(0x3f7dff))
+                        .fade((0.28 + 0.12 * hover) * (1. - t) * op)
+                } else {
+                    Color::black(0.22 * (1. - t) * op)
+                };
+                p.shadow(body, Corner::Capsule, 15., glow);
+            }
             p.gradient(body, Corner::Capsule, base, bottom, vec2(0.15, 1.));
-            p.stroke(body, Corner::Capsule, 1., border);
+            if flat {
+                if let Some(border) = theme.button_border.filter(|b| b.a > 0.) {
+                    p.stroke(body, Corner::Capsule, 1., border.fade(op));
+                }
+            } else {
+                let border = theme
+                    .button_border
+                    .unwrap_or_else(|| Color::white(0.18 * (1. - t)))
+                    .fade(op);
+                p.stroke(body, Corner::Capsule, 1., border);
+            }
         }
         if t > 0.01 {
             let c = Color::white(t);
@@ -1277,7 +1286,14 @@ pub(super) fn update_primary(
     }
     if t < 0.6 {
         let alpha = ((0.6 - t) / 0.6).clamp(0., 1.);
-        center(ui, body, label, 18., Weight::Bold, fg.fade(alpha));
+        center(
+            ui,
+            body.shrink2(vec2(14., 0.)),
+            label,
+            16.5,
+            Weight::Bold,
+            fg.fade(alpha),
+        );
     }
     ui.focus_ring(id, r, Corner::Capsule);
     response.clicked()
@@ -1300,39 +1316,49 @@ pub(super) fn update_secondary(ui: &mut Ui, slot: Rect, label: &str) -> bool {
         .ctx
         .animate_bool(id.with("down"), response.held, Tuning::PRESS);
     let body = slot.shrink(press * 1.5);
+    let flat = ui.ctx.theme.flat.is_some();
     let theme = css::active();
     let op = theme.button_opacity.unwrap_or(1.0);
-    let base_top = theme
-        .button_bg
-        .unwrap_or_else(|| Color::white(0.13 + 0.07 * hover));
-    let base_bottom = theme
-        .button_bg_bottom
-        .or(theme.button_bg)
-        .unwrap_or_else(|| Color::white(0.085 + 0.06 * hover));
-    let (top, bottom) = if let Some(hov) = theme.button_hover_bg {
-        (base_top.lerp(hov, hover), base_bottom.lerp(hov, hover))
+    let (top, bottom, border, fg) = if flat {
+        let fill = Color::white(0.09 + 0.07 * hover).fade(op);
+        let border = Color::white(0.14 + 0.10 * hover).fade(op);
+        let fg = theme.button_color.unwrap_or_else(text_color).fade(op);
+        (fill, fill, border, fg)
     } else {
-        (base_top, base_bottom)
+        let base_top = theme
+            .button_bg
+            .unwrap_or_else(|| Color::white(0.13 + 0.07 * hover));
+        let base_bottom = theme
+            .button_bg_bottom
+            .or(theme.button_bg)
+            .unwrap_or_else(|| Color::white(0.085 + 0.06 * hover));
+        let (top, bottom) = if let Some(hov) = theme.button_hover_bg {
+            (base_top.lerp(hov, hover), base_bottom.lerp(hov, hover))
+        } else {
+            (base_top, base_bottom)
+        };
+        let border = theme
+            .button_border
+            .unwrap_or_else(|| Color::white(0.12 + 0.08 * hover))
+            .fade(op);
+        let fg = theme
+            .button_color
+            .unwrap_or_else(|| Color::WHITE.fade(0.94))
+            .fade(op);
+        (top.fade(op), bottom.fade(op), border, fg)
     };
-    let border = theme
-        .button_border
-        .unwrap_or_else(|| Color::white(0.10 + 0.08 * hover))
-        .fade(op);
-    let fg = theme
-        .button_color
-        .unwrap_or_else(|| Color::WHITE.fade(0.94))
-        .fade(op);
     let mut p = ui.painter();
-    p.gradient(
-        body,
-        Corner::Capsule,
-        top.fade(op),
-        bottom.fade(op),
-        vec2(0.15, 1.),
-    );
+    p.gradient(body, Corner::Capsule, top, bottom, vec2(0.15, 1.));
     p.stroke(body, Corner::Capsule, 1., border);
     drop(p);
-    center(ui, body, label, 17., Weight::Bold, fg);
+    center(
+        ui,
+        body.shrink2(vec2(14., 0.)),
+        label,
+        15.5,
+        Weight::Semibold,
+        fg,
+    );
     ui.focus_ring(id, slot, Corner::Capsule);
     response.clicked()
 }

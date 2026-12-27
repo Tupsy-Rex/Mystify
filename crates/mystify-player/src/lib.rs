@@ -284,6 +284,8 @@ pub enum PlayerCommand {
     Undo,
     ResumeSession(usize),
     SetSessionFile(Option<std::path::PathBuf>),
+    /// Songs played before a restart, the latest first, once more is known about them.
+    SetEarlier(Vec<Track>),
     ClearSessions,
     Prefetch(String),
     TogglePause,
@@ -358,6 +360,8 @@ pub enum PlayerCommand {
         index: usize,
         position_ms: u64,
         volume: f32,
+        /// Songs played before, the latest first, when this follows a restart.
+        played: Option<Vec<Track>>,
     },
 }
 

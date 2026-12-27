@@ -312,6 +312,8 @@ pub struct AlbumPage {
     pub tracks: Vec<Track>,
     pub total_ms: u64,
     pub year: String,
+    #[serde(default)]
+    pub release_date: String,
     pub album_type: String,
     pub label: String,
     pub copyright: String,
@@ -346,6 +348,10 @@ pub struct ArtistPage {
     pub top_tracks: Vec<Track>,
     pub albums: Vec<Card>,
     pub singles: Vec<Card>,
+    #[serde(default)]
+    pub compilations: Vec<Card>,
+    #[serde(default)]
+    pub appears_on: Vec<Card>,
     pub verified: bool,
     pub is_registered: bool,
     pub external_links: Vec<ArtistLink>,
@@ -725,6 +731,58 @@ pub fn parse_track(v: &Value, fallback_uri: &str) -> Track {
     }
 }
 
+/// Parses a Spotify GraphQL `date` object (`{ isoString, precision, year, month, day }`)
+/// into `"YYYY-MM-DD"`, `"YYYY-MM"`, or `"YYYY"`, respecting `precision` so placeholder
+/// `"01"` month/day values are not exposed as exact dates.
+pub fn parse_release_date(date: &Value) -> String {
+    let precision = date
+        .get("precision")
+        .and_then(Value::as_str)
+        .map(str::to_ascii_uppercase);
+    let iso_parts = date
+        .get("isoString")
+        .and_then(Value::as_str)
+        .and_then(|s| s.split('T').next())
+        .map(|s| {
+            let mut it = s.split('-');
+            let y = it.next().and_then(|p| p.parse::<u64>().ok());
+            let m = it.next().and_then(|p| p.parse::<u64>().ok());
+            let d = it.next().and_then(|p| p.parse::<u64>().ok());
+            (y, m, d)
+        })
+        .unwrap_or((None, None, None));
+    let Some(year) = date
+        .get("year")
+        .and_then(Value::as_u64)
+        .filter(|&y| y > 0)
+        .or_else(|| iso_parts.0.filter(|&y| y > 0))
+    else {
+        return String::new();
+    };
+    let month = date
+        .get("month")
+        .and_then(Value::as_u64)
+        .filter(|m| (1..=12).contains(m))
+        .or_else(|| iso_parts.1.filter(|m| (1..=12).contains(m)));
+    let day = date
+        .get("day")
+        .and_then(Value::as_u64)
+        .filter(|d| (1..=31).contains(d))
+        .or_else(|| iso_parts.2.filter(|d| (1..=31).contains(d)));
+    match precision.as_deref() {
+        Some("YEAR") => format!("{year:04}"),
+        Some("MONTH") => match month {
+            Some(m) => format!("{year:04}-{m:02}"),
+            None => format!("{year:04}"),
+        },
+        _ => match (month, day) {
+            (Some(m), Some(d)) => format!("{year:04}-{m:02}-{d:02}"),
+            (Some(m), None) => format!("{year:04}-{m:02}"),
+            _ => format!("{year:04}"),
+        },
+    }
+}
+
 pub fn parse_album_release_card(rel: &Value, artist: Option<&ArtistRef>) -> Option<Card> {
     let uri = rel.get("uri").and_then(|u| u.as_str())?.to_string();
     let title = rel
@@ -732,24 +790,14 @@ pub fn parse_album_release_card(rel: &Value, artist: Option<&ArtistRef>) -> Opti
         .and_then(|n| n.as_str())
         .unwrap_or("Album")
         .to_string();
-    let year = rel
-        .pointer("/date/year")
-        .and_then(|y| y.as_u64())
-        .map(|y| y.to_string())
-        .or_else(|| {
-            rel.pointer("/date/isoString")
-                .and_then(|s| s.as_str())
-                .and_then(|s| s.get(..4))
-                .map(|s| s.to_string())
-        })
-        .unwrap_or_default();
+    let date = parse_release_date(rel.get("date").unwrap_or(&Value::Null));
     let kind = rel
         .get("type")
         .and_then(|t| t.as_str())
         .unwrap_or("ALBUM");
-    let subtitle = match (year.is_empty(), artist) {
-        (false, Some(a)) => format!("{year} · {}", a.name),
-        (false, None) => format!("{year} · {}", title_case_kind(kind)),
+    let subtitle = match (date.is_empty(), artist) {
+        (false, Some(a)) => format!("{date} · {}", a.name),
+        (false, None) => format!("{date} · {}", title_case_kind(kind)),
         (true, Some(a)) => a.name.clone(),
         (true, None) => title_case_kind(kind),
     };
@@ -904,7 +952,11 @@ pub fn parse_card(wrapper: &Value) -> Option<Card> {
                 .unwrap_or("Album")
                 .to_string();
             let artists = parse_artists(entity);
-            let subtitle = if artists.is_empty() {
+            let date = entity
+                .get("date")
+                .map(parse_release_date)
+                .unwrap_or_default();
+            let base = if artists.is_empty() {
                 "Album".to_string()
             } else {
                 artists
@@ -912,6 +964,11 @@ pub fn parse_card(wrapper: &Value) -> Option<Card> {
                     .map(|a| a.name.as_str())
                     .collect::<Vec<_>>()
                     .join(", ")
+            };
+            let subtitle = if date.is_empty() {
+                base
+            } else {
+                format!("{date} · {base}")
             };
             let art = image_set_from_sources(entity.get("coverArt").unwrap_or(&Value::Null));
             let color = deep_color(entity.get("coverArt").unwrap_or(&Value::Null))
@@ -1519,22 +1576,21 @@ pub fn parse_album(v: &Value, uri: &str) -> AlbumPage {
         }
     }
     let total_ms = tracks.iter().map(|t| t.duration_ms).sum();
-    let year = au
-        .pointer("/date/year")
-        .and_then(|y| y.as_u64())
-        .map(|y| y.to_string())
+    let release_date = au
+        .get("date")
+        .map(parse_release_date)
+        .filter(|d| !d.is_empty())
         .or_else(|| {
-            au.pointer("/date/isoString")
-                .and_then(|s| s.as_str())
-                .and_then(|s| s.get(..4))
-                .map(|s| s.to_string())
-        })
-        .or_else(|| {
-            au.pointer("/releases/items/0/date/year")
-                .and_then(|y| y.as_u64())
-                .map(|y| y.to_string())
+            au.pointer("/releases/items/0/date")
+                .map(parse_release_date)
+                .filter(|d| !d.is_empty())
         })
         .unwrap_or_default();
+    let year = release_date
+        .get(..4)
+        .filter(|y| y.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or_default()
+        .to_string();
     let album_type = title_case_kind(
         au.get("type")
             .or_else(|| au.pointer("/releases/items/0/type"))
@@ -1567,6 +1623,7 @@ pub fn parse_album(v: &Value, uri: &str) -> AlbumPage {
         tracks,
         total_ms,
         year,
+        release_date,
         album_type,
         label,
         copyright,
@@ -1710,38 +1767,63 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
     }
     let mut albums: Vec<Card> = Vec::new();
     let mut singles: Vec<Card> = Vec::new();
+    let mut compilations: Vec<Card> = Vec::new();
+    let mut appears_on: Vec<Card> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut seen_appears: std::collections::HashSet<String> = std::collections::HashSet::new();
     let artist_ref = ArtistRef {
         uri: uri.to_string(),
         name: name.clone(),
     };
-    for (ptr, target_singles) in [
-        ("/discography/albums/items", false),
-        ("/discography/popularReleasesAlbums/items", false),
-        ("/discography/singles/items", true),
-        ("/discography/compilations/items", false),
+    let mut push_release = |rel: &Value, bucket: Option<&str>| {
+        if let Some(card) = parse_album_release_card(rel, Some(&artist_ref)) {
+            if seen.insert(card.uri.clone()) {
+                let kind = bucket.unwrap_or_else(|| {
+                    rel.get("type").and_then(Value::as_str).unwrap_or("ALBUM")
+                });
+                match kind {
+                    "SINGLE" | "EP" => singles.push(card),
+                    "COMPILATION" => compilations.push(card),
+                    _ => albums.push(card),
+                }
+            }
+        }
+    };
+    for (ptr, forced_bucket) in [
+        ("/discography/albums/items", Some("ALBUM")),
+        ("/discography/singles/items", Some("SINGLE")),
+        ("/discography/compilations/items", Some("COMPILATION")),
+        ("/discography/popularReleasesAlbums/items", None),
     ] {
         if let Some(items) = a.pointer(ptr).and_then(|i| i.as_array()) {
             for it in items {
                 if let Some(rels) = it.pointer("/releases/items").and_then(|r| r.as_array()) {
                     for rel in rels {
-                        if let Some(card) = parse_album_release_card(rel, Some(&artist_ref)) {
-                            if seen.insert(card.uri.clone()) {
-                                if target_singles {
-                                    singles.push(card);
-                                } else {
-                                    albums.push(card);
-                                }
+                        push_release(rel, forced_bucket);
+                    }
+                } else {
+                    push_release(it, forced_bucket);
+                }
+            }
+        }
+    }
+    for ptr in [
+        "/relatedContent/appearsOn/items",
+        "/discography/appearsOn/items",
+    ] {
+        if let Some(items) = a.pointer(ptr).and_then(|i| i.as_array()) {
+            for it in items {
+                if let Some(rels) = it.pointer("/releases/items").and_then(|r| r.as_array()) {
+                    for rel in rels {
+                        if let Some(card) = parse_appears_on_card(rel) {
+                            if !seen.contains(&card.uri) && seen_appears.insert(card.uri.clone()) {
+                                appears_on.push(card);
                             }
                         }
                     }
-                } else if let Some(card) = parse_album_release_card(it, Some(&artist_ref)) {
-                    if seen.insert(card.uri.clone()) {
-                        if target_singles {
-                            singles.push(card);
-                        } else {
-                            albums.push(card);
-                        }
+                } else if let Some(card) = parse_appears_on_card(it) {
+                    if !seen.contains(&card.uri) && seen_appears.insert(card.uri.clone()) {
+                        appears_on.push(card);
                     }
                 }
             }
@@ -1761,6 +1843,8 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
         top_tracks,
         albums,
         singles,
+        compilations,
+        appears_on,
         verified,
         is_registered,
         external_links,
@@ -1770,6 +1854,54 @@ pub fn parse_artist(v: &Value, uri: &str) -> ArtistPage {
         early_year,
         editorial_playlists,
     }
+}
+
+fn parse_appears_on_card(rel: &Value) -> Option<Card> {
+    let artists = parse_artists(rel);
+    let lead = artists.first();
+    parse_album_release_card(rel, lead)
+}
+
+fn extract_release_cards(
+    v: &Value,
+    ptrs: &[&str],
+    artist: Option<&ArtistRef>,
+    appears_on: bool,
+) -> Vec<(Card, String)> {
+    let mut out = Vec::new();
+    let a = v.pointer("/data/artistUnion").unwrap_or(v);
+    for ptr in ptrs {
+        if let Some(items) = a.pointer(ptr).and_then(Value::as_array) {
+            for it in items {
+                let push_one = |rel: &Value, out: &mut Vec<(Card, String)>| {
+                    let card = if appears_on {
+                        parse_appears_on_card(rel)
+                    } else {
+                        parse_album_release_card(rel, artist)
+                    };
+                    if let Some(card) = card {
+                        let kind = rel
+                            .get("type")
+                            .and_then(Value::as_str)
+                            .unwrap_or("ALBUM")
+                            .to_string();
+                        out.push((card, kind));
+                    }
+                };
+                if let Some(rels) = it.pointer("/releases/items").and_then(Value::as_array) {
+                    for rel in rels {
+                        push_one(rel, &mut out);
+                    }
+                } else {
+                    push_one(it, &mut out);
+                }
+            }
+            if !out.is_empty() {
+                break;
+            }
+        }
+    }
+    out
 }
 
 pub fn parse_track_credits(v: &Value) -> TrackCredits {
@@ -2007,9 +2139,201 @@ where
     Ok(album)
 }
 
+const DISCOGRAPHY_PAGE: u64 = 50;
+const DISCOGRAPHY_MAX: u64 = 400;
+
 pub async fn load_artist(pf: &Pathfinder, uri: &str) -> Result<ArtistPage, SpotifyError> {
     let v = pf.artist_overview(uri).await?;
-    Ok(parse_artist(&v, uri))
+    let mut artist = parse_artist(&v, uri);
+    let a = v.pointer("/data/artistUnion").unwrap_or(&Value::Null);
+    let total_albums = a
+        .pointer("/discography/albums/totalCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        .min(DISCOGRAPHY_MAX);
+    let total_singles = a
+        .pointer("/discography/singles/totalCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        .min(DISCOGRAPHY_MAX);
+    let total_compilations = a
+        .pointer("/discography/compilations/totalCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        .min(DISCOGRAPHY_MAX);
+    let total_appears = a
+        .pointer("/relatedContent/appearsOn/totalCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        .min(DISCOGRAPHY_MAX);
+
+    let artist_ref = ArtistRef {
+        uri: artist.uri.clone(),
+        name: artist.name.clone(),
+    };
+
+    let fetch_albums = async {
+        let mut out = Vec::new();
+        let mut offset = artist.albums.len() as u64;
+        while offset < total_albums {
+            let Ok(page) = pf.artist_discography_albums(uri, offset, DISCOGRAPHY_PAGE).await else {
+                break;
+            };
+            let batch = extract_release_cards(
+                &page,
+                &["/discography/albums/items", "/discography/all/items"],
+                Some(&artist_ref),
+                false,
+            );
+            if batch.is_empty() {
+                break;
+            }
+            offset += batch.len() as u64;
+            out.extend(batch.into_iter().map(|(c, _)| c));
+        }
+        out
+    };
+    let fetch_singles = async {
+        let mut out = Vec::new();
+        let mut offset = artist.singles.len() as u64;
+        while offset < total_singles {
+            let Ok(page) = pf.artist_discography_singles(uri, offset, DISCOGRAPHY_PAGE).await else {
+                break;
+            };
+            let batch = extract_release_cards(
+                &page,
+                &["/discography/singles/items", "/discography/all/items"],
+                Some(&artist_ref),
+                false,
+            );
+            if batch.is_empty() {
+                break;
+            }
+            offset += batch.len() as u64;
+            out.extend(batch.into_iter().map(|(c, _)| c));
+        }
+        out
+    };
+    let fetch_compilations = async {
+        let mut out = Vec::new();
+        let mut offset = artist.compilations.len() as u64;
+        while offset < total_compilations {
+            let Ok(page) = pf.artist_discography_compilations(uri, offset, DISCOGRAPHY_PAGE).await else {
+                break;
+            };
+            let batch = extract_release_cards(
+                &page,
+                &["/discography/compilations/items", "/discography/all/items"],
+                Some(&artist_ref),
+                false,
+            );
+            if batch.is_empty() {
+                break;
+            }
+            offset += batch.len() as u64;
+            out.extend(batch.into_iter().map(|(c, _)| c));
+        }
+        out
+    };
+    let fetch_appears = async {
+        let mut out = Vec::new();
+        let target = if total_appears > 0 { total_appears } else if artist.appears_on.is_empty() { DISCOGRAPHY_PAGE } else { 0 };
+        let mut offset = artist.appears_on.len() as u64;
+        while offset < target {
+            let Ok(page) = pf.artist_appears_on(uri, offset, DISCOGRAPHY_PAGE).await else {
+                break;
+            };
+            let batch = extract_release_cards(
+                &page,
+                &["/relatedContent/appearsOn/items", "/discography/appearsOn/items"],
+                None,
+                true,
+            );
+            if batch.is_empty() {
+                break;
+            }
+            offset += batch.len() as u64;
+            out.extend(batch.into_iter().map(|(c, _)| c));
+            if total_appears == 0 {
+                break;
+            }
+        }
+        out
+    };
+
+    let (more_albums, more_singles, more_compilations, more_appears) =
+        tokio::join!(fetch_albums, fetch_singles, fetch_compilations, fetch_appears);
+
+    let mut seen: std::collections::HashSet<String> = artist
+        .albums
+        .iter()
+        .chain(&artist.singles)
+        .chain(&artist.compilations)
+        .map(|c| c.uri.clone())
+        .collect();
+    for card in more_albums {
+        if seen.insert(card.uri.clone()) {
+            artist.albums.push(card);
+        }
+    }
+    for card in more_singles {
+        if seen.insert(card.uri.clone()) {
+            artist.singles.push(card);
+        }
+    }
+    for card in more_compilations {
+        if seen.insert(card.uri.clone()) {
+            artist.compilations.push(card);
+        }
+    }
+
+    // Fallback: if Spotify's per-category discography queries returned fewer releases than
+    // `release_count`, paginate the verified `queryArtistDiscographyAll` endpoint and bucket by type.
+    let expected_total = (total_albums + total_singles + total_compilations).min(DISCOGRAPHY_MAX);
+    if (seen.len() as u64) < expected_total {
+        let mut offset = 0u64;
+        while offset < expected_total {
+            let Ok(page) = pf.artist_discography_all(uri, offset, DISCOGRAPHY_PAGE).await else {
+                break;
+            };
+            let batch = extract_release_cards(
+                &page,
+                &["/discography/all/items"],
+                Some(&artist_ref),
+                false,
+            );
+            if batch.is_empty() {
+                break;
+            }
+            let got = batch.len() as u64;
+            for (card, kind) in batch {
+                if seen.insert(card.uri.clone()) {
+                    match kind.as_str() {
+                        "SINGLE" | "EP" => artist.singles.push(card),
+                        "COMPILATION" => artist.compilations.push(card),
+                        _ => artist.albums.push(card),
+                    }
+                }
+            }
+            offset += got;
+            if got < DISCOGRAPHY_PAGE {
+                break;
+            }
+        }
+    }
+
+    let mut seen_appears: std::collections::HashSet<String> = artist
+        .appears_on
+        .iter()
+        .map(|c| c.uri.clone())
+        .collect();
+    for card in more_appears {
+        if !seen.contains(&card.uri) && seen_appears.insert(card.uri.clone()) {
+            artist.appears_on.push(card);
+        }
+    }
+
+    Ok(artist)
 }
 
 /// The earliest `year` anywhere inside `v`.
@@ -2221,33 +2545,308 @@ fn parse_added_at(item: &Value) -> String {
         .to_string()
 }
 
-/// Appends tracks/uids from one `fetchPlaylist` page. Returns the raw item count
-/// (including non-track episodes) used to advance the offset.
-pub fn parse_graphql_playlist_page(pl: &Value, page: &mut PlaylistPage) -> usize {
+fn decode_local_uri_part(s: &str) -> String {
+    let bytes = s.replace('+', " ");
+    let raw = bytes.as_bytes();
+    let mut out = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%' && i + 2 < raw.len() {
+            if let (Some(h), Some(l)) = (
+                (raw[i + 1] as char).to_digit(16),
+                (raw[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(raw[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn parse_imported_local_episode(it: &Value, data: &Value) -> Option<Track> {
+    let local_uri = it
+        .get("attributes")
+        .and_then(|a| a.as_array())
+        .and_then(|arr| {
+            arr.iter().find_map(|attr| {
+                (attr.get("key").and_then(|k| k.as_str()) == Some("local_file_uri"))
+                    .then(|| attr.get("value").and_then(|v| v.as_str()))
+                    .flatten()
+            })
+        });
+    let show_name = data
+        .pointer("/podcastV2/data/name")
+        .and_then(|s| s.as_str())
+        .unwrap_or("");
+    if local_uri.is_none() && !show_name.eq_ignore_ascii_case("Local Files") {
+        return None;
+    }
+    let uri = data.get("uri").and_then(|u| u.as_str())?;
+    let title = data.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+    let duration_ms = data
+        .pointer("/episodeDuration/totalMilliseconds")
+        .and_then(|d| d.as_u64())
+        .unwrap_or(0);
+    let art = data
+        .get("coverArt")
+        .map(image_set_from_sources)
+        .unwrap_or_default();
+
+    let (local_artist, local_album) = local_uri
+        .and_then(|u| u.strip_prefix("spotify:local:"))
+        .map(|rest| {
+            let mut parts = rest.split(':');
+            let artist = parts.next().map(decode_local_uri_part).unwrap_or_default();
+            let album = parts.next().map(decode_local_uri_part).unwrap_or_default();
+            (artist, album)
+        })
+        .unwrap_or_default();
+
+    let publisher = data
+        .pointer("/podcastV2/data/publisher/name")
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .to_string();
+    let artist_name = if !publisher.is_empty() {
+        publisher
+    } else {
+        local_artist
+    };
+    let artist_names = if artist_name.is_empty() {
+        String::new()
+    } else {
+        artist_name.clone()
+    };
+    let artists = if artist_name.is_empty() {
+        Vec::new()
+    } else {
+        vec![ArtistRef {
+            uri: String::new(),
+            name: artist_name,
+        }]
+    };
+    let album = Some(AlbumRef {
+        uri: String::new(),
+        name: if local_album.is_empty() {
+            "Local Files".to_string()
+        } else {
+            local_album
+        },
+    });
+    let playable = data
+        .pointer("/playability/playable")
+        .and_then(|b| b.as_bool())
+        .unwrap_or(true);
+    Some(Track {
+        uri: uri.to_string(),
+        title,
+        artists,
+        artist_names,
+        album,
+        duration_ms,
+        art,
+        color: None,
+        playable,
+        explicit: false,
+        track_number: 0,
+        disc_number: 0,
+        playcount: None,
+        added_at: parse_added_at(it),
+        narration: None,
+    })
+}
+
+fn build_local_playlist_track(
+    uri: &str,
+    gql_name: Option<&str>,
+    gql_artist: Option<&str>,
+    gql_album: Option<&str>,
+    gql_duration_ms: Option<u64>,
+    added_at: String,
+) -> Track {
+    let matched = crate::local_files::file_for_uri(uri);
+    let parsed = crate::local_files::parse_local_uri(uri);
+    let pick_str = |a: Option<&str>, b: Option<&str>, c: Option<&str>, fallback: &str| -> String {
+        for cand in [a, b, c].into_iter().flatten() {
+            let trimmed = cand.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        fallback.to_string()
+    };
+    let title = pick_str(
+        matched.as_ref().map(|f| f.title.as_str()),
+        gql_name,
+        parsed.as_ref().map(|p| p.title.as_str()),
+        "Local file",
+    );
+    let artist_name = pick_str(
+        matched.as_ref().map(|f| f.artist.as_str()),
+        gql_artist,
+        parsed.as_ref().map(|p| p.artist.as_str()),
+        "",
+    );
+    let album_name = pick_str(
+        matched.as_ref().map(|f| f.album.as_str()),
+        gql_album,
+        parsed.as_ref().map(|p| p.album.as_str()),
+        "Local Files",
+    );
+    let duration_ms = matched
+        .as_ref()
+        .map(|f| f.duration_ms)
+        .filter(|&d| d > 0)
+        .or_else(|| gql_duration_ms.filter(|&d| d > 0))
+        .or_else(|| parsed.as_ref().map(|p| p.duration_ms).filter(|&d| d > 0))
+        .unwrap_or(0);
+    let playable = matched.is_some();
+    let art = if playable {
+        ImageSet {
+            sources: vec![ImageSource {
+                url: format!("{}{uri}", crate::local_files::LOCAL_ART_PREFIX),
+                width: Some(512),
+                height: Some(512),
+            }],
+        }
+    } else {
+        ImageSet::default()
+    };
+    let artists = if artist_name.is_empty() {
+        Vec::new()
+    } else {
+        vec![ArtistRef {
+            uri: String::new(),
+            name: artist_name.clone(),
+        }]
+    };
+    let artist_names = if artist_name.is_empty() {
+        "Unknown artist".to_string()
+    } else {
+        artist_name
+    };
+    Track {
+        uri: uri.to_string(),
+        title,
+        artists,
+        artist_names,
+        album: Some(AlbumRef {
+            uri: String::new(),
+            name: album_name,
+        }),
+        duration_ms,
+        art,
+        color: None,
+        playable,
+        explicit: false,
+        track_number: matched.as_ref().map_or(0, |f| f.track_number),
+        disc_number: matched.as_ref().map_or(0, |f| f.disc_number),
+        playcount: None,
+        added_at,
+        narration: None,
+    }
+}
+
+struct UnresolvedLocalSlot {
+    page_index: usize,
+    raw_index: usize,
+    added_at: String,
+}
+
+fn parse_graphql_playlist_page_at(
+    pl: &Value,
+    page: &mut PlaylistPage,
+    base_offset: usize,
+    unresolved: &mut Vec<UnresolvedLocalSlot>,
+) -> usize {
     let items = pl
         .pointer("/content/items")
         .and_then(|i| i.as_array())
         .map(|a| a.as_slice())
         .unwrap_or(&[]);
-    for it in items {
-        let Some(data) = it.pointer("/itemV2/data") else {
+    for (idx, it) in items.iter().enumerate() {
+        let item_v2 = it.get("itemV2");
+        let data = item_v2.and_then(|v| v.get("data"));
+        let wrapper_type = item_v2
+            .and_then(|v| v.get("__typename"))
+            .and_then(|t| t.as_str())
+            .unwrap_or("");
+        let typename = data
+            .and_then(|d| d.get("__typename"))
+            .and_then(|t| t.as_str())
+            .unwrap_or("");
+        let raw_uri = data
+            .and_then(|d| d.get("uri"))
+            .and_then(|u| u.as_str())
+            .or_else(|| {
+                item_v2
+                    .and_then(|v| v.get("_uri"))
+                    .and_then(|u| u.as_str())
+            });
+        let is_local = typename == "LocalTrack"
+            || wrapper_type == "LocalTrackResponseWrapper"
+            || raw_uri.is_some_and(crate::local_files::is_local_uri);
+        let mut track = if is_local {
+            if let Some(uri) = raw_uri.filter(|u| crate::local_files::is_local_uri(u)) {
+                let gql_name = data.and_then(|d| d.get("name")).and_then(|v| v.as_str());
+                let gql_artist = data
+                    .and_then(|d| d.get("artistName"))
+                    .and_then(|v| v.as_str());
+                let gql_album = data
+                    .and_then(|d| d.get("albumName"))
+                    .and_then(|v| v.as_str());
+                let gql_duration_ms = data
+                    .and_then(|d| {
+                        d.pointer("/localTrackDuration/totalMilliseconds")
+                            .or_else(|| d.pointer("/duration/totalMilliseconds"))
+                    })
+                    .and_then(|v| v.as_u64());
+                build_local_playlist_track(
+                    uri,
+                    gql_name,
+                    gql_artist,
+                    gql_album,
+                    gql_duration_ms,
+                    parse_added_at(it),
+                )
+            } else {
+                unresolved.push(UnresolvedLocalSlot {
+                    page_index: page.tracks.len(),
+                    raw_index: base_offset + idx,
+                    added_at: parse_added_at(it),
+                });
+                Track::default()
+            }
+        } else if let Some(data) = data {
+            if typename == "Track" {
+                let fallback = data
+                    .get("uri")
+                    .and_then(|u| u.as_str())
+                    .or(raw_uri)
+                    .unwrap_or("");
+                let mut t = parse_track(data, fallback);
+                if parse_playability(it) == Some(false)
+                    || item_v2.and_then(parse_playability) == Some(false)
+                {
+                    t.playable = false;
+                }
+                t.added_at = parse_added_at(it);
+                t
+            } else if typename == "Episode" {
+                let Some(t) = parse_imported_local_episode(it, data) else {
+                    continue;
+                };
+                t
+            } else {
+                continue;
+            }
+        } else {
             continue;
         };
-        if data.get("__typename").and_then(|t| t.as_str()) != Some("Track") {
-            continue;
-        }
-        let fallback = data
-            .get("uri")
-            .and_then(|u| u.as_str())
-            .or_else(|| it.pointer("/itemV2/data/uri").and_then(|u| u.as_str()))
-            .unwrap_or("");
-        let mut track = parse_track(data, fallback);
-        if parse_playability(it) == Some(false)
-            || it.get("itemV2").and_then(parse_playability) == Some(false)
-        {
-            track.playable = false;
-        }
-        track.added_at = parse_added_at(it);
         page.uids.push(
             it.get("uid")
                 .and_then(|u| u.as_str())
@@ -2257,6 +2856,12 @@ pub fn parse_graphql_playlist_page(pl: &Value, page: &mut PlaylistPage) -> usize
         page.tracks.push(std::mem::take(&mut track));
     }
     items.len()
+}
+
+/// Appends tracks/uids from one `fetchPlaylist` page. Returns the raw item count
+/// (including non-track episodes) used to advance the offset.
+pub fn parse_graphql_playlist_page(pl: &Value, page: &mut PlaylistPage) -> usize {
+    parse_graphql_playlist_page_at(pl, page, 0, &mut Vec::new())
 }
 
 /// Loads the pages after the first one, a few at a time, and returns them in order. `step` is the
@@ -2293,7 +2898,7 @@ async fn later_pages(
 async fn fetch_graphql_playlist_page(
     pf: &Pathfinder,
     uri: &str,
-) -> Result<PlaylistPage, SpotifyError> {
+) -> Result<(PlaylistPage, Vec<UnresolvedLocalSlot>), SpotifyError> {
     let gql_uri = gql_playlist_uri(uri).to_string();
     let limit = 500u64;
     let variables = |offset: u64| serde_json::json!({
@@ -2319,7 +2924,8 @@ async fn fetch_graphql_playlist_page(
         .min(100_000);
     page.tracks.reserve(total as usize);
     page.uids.reserve(total as usize);
-    let raw_count = parse_graphql_playlist_page(pl0, &mut page);
+    let mut unresolved = Vec::new();
+    let raw_count = parse_graphql_playlist_page_at(pl0, &mut page, 0, &mut unresolved);
     let mut offset = raw_count as u64;
     if raw_count > 0 && offset < total {
         for v in later_pages(pf, "fetchPlaylist", offset, total, variables).await? {
@@ -2329,7 +2935,7 @@ async fn fetch_graphql_playlist_page(
             else {
                 continue;
             };
-            let n = parse_graphql_playlist_page(pl, &mut page);
+            let n = parse_graphql_playlist_page_at(pl, &mut page, offset as usize, &mut unresolved);
             offset += n as u64;
             if n == 0 {
                 break;
@@ -2344,7 +2950,7 @@ async fn fetch_graphql_playlist_page(
             page.art = first.art.clone();
         }
     }
-    Ok(page)
+    Ok((page, unresolved))
 }
 
 fn parse_graphql_library_tracks_page(page: &Value, tracks: &mut Vec<Track>) -> usize {
@@ -2419,6 +3025,71 @@ pub async fn load_playlist(
     load_playlist_for(sp, api, uri, None).await
 }
 
+/// Formats Unix epoch milliseconds as UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`).
+fn iso_from_ms(ms: u64) -> String {
+    let secs = ms / 1000;
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let h = rem / 3600;
+    let m = (rem % 3600) / 60;
+    let s = rem % 60;
+    // Howard Hinnant's civil-from-days algorithm.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = y + i64::from(mo <= 2);
+    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
+}
+
+/// Extracts `(uri, added_at_iso)` for `spotify:episode:` items in a `playlist_v2` response.
+fn extract_liked_episode_entries(v: &Value) -> Vec<(String, String)> {
+    v.pointer("/contents/items")
+        .and_then(|i| i.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|it| {
+                    let uri = it.get("uri").and_then(|u| u.as_str())?;
+                    if !uri.starts_with("spotify:episode:") {
+                        return None;
+                    }
+                    let ts_ms = it.pointer("/attributes/timestamp").and_then(|t| {
+                        t.as_u64()
+                            .or_else(|| t.as_str().and_then(|s| s.parse::<u64>().ok()))
+                    });
+                    let added_at = ts_ms.map(iso_from_ms).unwrap_or_default();
+                    Some((uri.to_string(), added_at))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn episode_to_liked_track(ep: &crate::podcast::Episode, added_at: String) -> Track {
+    let mut track = ep.as_track();
+    if ep.show_name.eq_ignore_ascii_case("Local Files") {
+        if !ep.publisher.is_empty() {
+            track.artists = vec![ArtistRef {
+                uri: String::new(),
+                name: ep.publisher.clone(),
+            }];
+            track.artist_names = ep.publisher.clone();
+        }
+        track.album = Some(AlbumRef {
+            uri: String::new(),
+            name: "Local Files".into(),
+        });
+    }
+    track.added_at = added_at;
+    track
+}
+
 /// Loads the signed-in user's Liked Songs (server-side collection) with full
 /// track metadata. The returned page keeps [`COLLECTION_TRACKS_URI`] as `uri`.
 pub async fn load_liked_songs_for(
@@ -2429,11 +3100,36 @@ pub async fn load_liked_songs_for(
     let pf = Pathfinder::new(api.clone());
     let meta_fut = async {
         let v = sp.playlist_v2_json(LIKED_SONGS_PLAYLIST_ID).await?;
-        Ok::<PlaylistPage, SpotifyError>(parse_playlist_page(&v, COLLECTION_TRACKS_URI))
+        Ok::<(PlaylistPage, Vec<(String, String)>), SpotifyError>((
+            parse_playlist_page(&v, COLLECTION_TRACKS_URI),
+            extract_liked_episode_entries(&v),
+        ))
     };
     let (tracks_res, meta_res) = tokio::join!(fetch_graphql_library_tracks(&pf), meta_fut);
-    if let (Ok(tracks), Ok(mut page)) = (tracks_res, meta_res) {
+    if let (Ok(tracks), Ok((mut page, ep_entries))) = (tracks_res, meta_res) {
         page.tracks = tracks;
+        if !ep_entries.is_empty() {
+            let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+            let mut set = tokio::task::JoinSet::new();
+            for (uri, added_at) in ep_entries {
+                let pf = pf.clone();
+                let sem = sem.clone();
+                set.spawn(async move {
+                    let _permit = sem.acquire_owned().await.ok()?;
+                    let ep = crate::podcast::load_episode(&pf, &uri).await.ok()?;
+                    Some((ep, added_at))
+                });
+            }
+            while let Some(res) = set.join_next().await {
+                if let Ok(Some((ep, added_at))) = res {
+                    if !page.tracks.iter().any(|t| t.uri == ep.uri) {
+                        let track = episode_to_liked_track(&ep, added_at);
+                        let pos = page.tracks.partition_point(|t| t.added_at >= track.added_at);
+                        page.tracks.insert(pos, track);
+                    }
+                }
+            }
+        }
         page.total_ms = page.tracks.iter().map(|t| t.duration_ms).sum();
         page.total_tracks = page.total_tracks.max(page.tracks.len() as u64);
         if page.art.sources.is_empty() {
@@ -2454,7 +3150,76 @@ pub async fn load_playlist_for(
     viewer: Option<&str>,
 ) -> Result<PlaylistPage, SpotifyError> {
     let pf = Pathfinder::new(api.clone());
-    if let Ok(mut page) = fetch_graphql_playlist_page(&pf, uri).await {
+    if let Ok((mut page, unresolved)) = fetch_graphql_playlist_page(&pf, uri).await {
+        if !unresolved.is_empty() {
+            let id = playlist_id_from_uri(uri);
+            let mut drop_indices = Vec::new();
+            let v2_items = sp
+                .playlist_v2_json(id)
+                .await
+                .ok()
+                .and_then(|v| v.pointer("/contents/items").and_then(|i| i.as_array()).cloned());
+            let mut used_v2 = std::collections::HashSet::new();
+            for slot in unresolved {
+                let found = v2_items.as_ref().and_then(|items| {
+                    let local_at = |idx: usize| -> Option<(&str, String)> {
+                        let it = items.get(idx)?;
+                        let u = it
+                            .get("uri")
+                            .and_then(|u| u.as_str())
+                            .filter(|u| crate::local_files::is_local_uri(u))?;
+                        let added = it
+                            .pointer("/attributes/timestamp")
+                            .and_then(|t| t.as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| t.as_u64()))
+                            .map(iso_from_ms)
+                            .unwrap_or_default();
+                        Some((u, added))
+                    };
+                    if let Some((u, added)) = local_at(slot.raw_index) {
+                        if used_v2.insert(slot.raw_index) {
+                            return Some((u.to_string(), added));
+                        }
+                    }
+                    // Scan nearby positions if the playlist changed between the two requests.
+                    let start = slot.raw_index.saturating_sub(8);
+                    let end = (slot.raw_index + 9).min(items.len());
+                    for idx in start..end {
+                        if !used_v2.contains(&idx) {
+                            if let Some((u, added)) = local_at(idx) {
+                                used_v2.insert(idx);
+                                return Some((u.to_string(), added));
+                            }
+                        }
+                    }
+                    None
+                });
+                if let Some((local_uri, ts_added)) = found {
+                    let added_at = if slot.added_at.is_empty() { ts_added } else { slot.added_at };
+                    if let Some(target) = page.tracks.get_mut(slot.page_index) {
+                        *target = build_local_playlist_track(&local_uri, None, None, None, None, added_at);
+                    }
+                } else {
+                    drop_indices.push(slot.page_index);
+                }
+            }
+            drop_indices.sort_unstable();
+            drop_indices.dedup();
+            for idx in drop_indices.into_iter().rev() {
+                if idx < page.tracks.len() {
+                    page.tracks.remove(idx);
+                }
+                if idx < page.uids.len() {
+                    page.uids.remove(idx);
+                }
+            }
+            page.total_ms = page.tracks.iter().map(|t| t.duration_ms).sum();
+            page.total_tracks = page.total_tracks.max(page.tracks.len() as u64);
+            if page.art.sources.is_empty() {
+                if let Some(first) = page.tracks.iter().find(|t| !t.art.sources.is_empty()) {
+                    page.art = first.art.clone();
+                }
+            }
+        }
         normalize_playlist_owner(&mut page, viewer);
         return Ok(page);
     }
@@ -2462,19 +3227,52 @@ pub async fn load_playlist_for(
     let v = sp.playlist_v2_json(id).await?;
     let mut page = parse_playlist_page(&v, uri);
     normalize_playlist_owner(&mut page, viewer);
-    let uris: Vec<String> = v
+    let entries: Vec<(String, String)> = v
         .pointer("/contents/items")
         .and_then(|i| i.as_array())
         .map(|items| {
             items
                 .iter()
-                .filter_map(|item| item.get("uri").and_then(|u| u.as_str()))
-                .filter(|u| u.starts_with("spotify:track:"))
-                .map(|u| u.to_string())
+                .filter_map(|item| {
+                    let u = item.get("uri").and_then(|u| u.as_str())?;
+                    if !(u.starts_with("spotify:track:") || crate::local_files::is_local_uri(u)) {
+                        return None;
+                    }
+                    let added = item
+                        .pointer("/attributes/timestamp")
+                        .and_then(|t| t.as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| t.as_u64()))
+                        .map(iso_from_ms)
+                        .unwrap_or_default();
+                    Some((u.to_string(), added))
+                })
                 .collect()
         })
         .unwrap_or_default();
-    page.tracks = fetch_tracks_concurrent(api, &uris).await;
+    let track_uris: Vec<String> = entries
+        .iter()
+        .filter(|(u, _)| u.starts_with("spotify:track:"))
+        .map(|(u, _)| u.clone())
+        .collect();
+    let fetched_map: std::collections::HashMap<String, Track> = fetch_tracks_concurrent(api, &track_uris)
+        .await
+        .into_iter()
+        .map(|t| (t.uri.clone(), t))
+        .collect();
+    page.tracks = entries
+        .into_iter()
+        .filter_map(|(u, added_at)| {
+            if crate::local_files::is_local_uri(&u) {
+                Some(build_local_playlist_track(&u, None, None, None, None, added_at))
+            } else {
+                fetched_map.get(&u).cloned().map(|mut t| {
+                    if t.added_at.is_empty() {
+                        t.added_at = added_at;
+                    }
+                    t
+                })
+            }
+        })
+        .collect();
     page.total_ms = page.tracks.iter().map(|t| t.duration_ms).sum();
     page.total_tracks = page.total_tracks.max(page.tracks.len() as u64);
     if page.art.sources.is_empty() {
@@ -3310,7 +4108,7 @@ pub async fn load_autoplay(
     let mut resolved: std::collections::HashMap<String, Track> = std::collections::HashMap::new();
     if base.starts_with("spotify:playlist:") {
         let pf = Pathfinder::new(api.clone());
-        if let Ok(page) = fetch_graphql_playlist_page(&pf, base).await {
+        if let Ok((page, _)) = fetch_graphql_playlist_page(&pf, base).await {
             for t in page.tracks {
                 resolved.entry(t.uri.clone()).or_insert(t);
             }
@@ -3537,11 +4335,54 @@ mod tests {
         let a = parse_album(&v, "spotify:album:al");
         assert_eq!(a.title, "Album");
         assert_eq!(a.year, "1997");
+        assert_eq!(a.release_date, "1997-05-21");
         assert_eq!(a.total_ms, 3000);
         assert_eq!(a.tracks.len(), 2);
         assert_eq!(a.tracks[0].art.pick(300).as_deref(), Some("https://img/cover"));
         assert_eq!(a.tracks[0].album.as_ref().unwrap().uri, "spotify:album:al");
         assert_eq!(a.tracks[1].artist_names, "Radiohead");
+    }
+
+    #[test]
+    fn parses_release_dates_across_precisions_and_shapes() {
+        assert_eq!(
+            parse_release_date(&json!({"isoString": "2024-11-08T00:00:00Z", "precision": "DAY"})),
+            "2024-11-08"
+        );
+        assert_eq!(
+            parse_release_date(&json!({"isoString": "2024-11-01T00:00:00Z", "precision": "MONTH"})),
+            "2024-11"
+        );
+        assert_eq!(
+            parse_release_date(&json!({"isoString": "2024-01-01T00:00:00Z", "precision": "YEAR"})),
+            "2024"
+        );
+        assert_eq!(
+            parse_release_date(&json!({"year": 2023, "month": 7, "day": 4})),
+            "2023-07-04"
+        );
+        assert_eq!(parse_release_date(&json!({"year": 2021})), "2021");
+        assert_eq!(
+            parse_release_date(&json!({"year": 2021, "month": 0, "day": 0})),
+            "2021"
+        );
+        assert_eq!(parse_release_date(&json!({"year": 0})), "");
+
+        let rel = json!({
+            "uri": "spotify:album:s1",
+            "name": "Track",
+            "type": "SINGLE",
+            "date": {"isoString": "2024-11-08T00:00:00Z", "precision": "DAY"},
+        });
+        assert_eq!(
+            parse_album_release_card(&rel, None).unwrap().subtitle,
+            "2024-11-08 · Single"
+        );
+        let artist = ArtistRef { uri: "spotify:artist:a".into(), name: "Artist".into() };
+        assert_eq!(
+            parse_album_release_card(&rel, Some(&artist)).unwrap().subtitle,
+            "2024-11-08 · Artist"
+        );
     }
 
     #[test]
@@ -3568,6 +4409,41 @@ mod tests {
         assert_eq!(a.top_tracks[0].playcount, Some(27_489_481));
         assert_eq!(a.albums.len(), 1);
         assert_eq!(a.albums[0].title, "X");
+    }
+
+    #[test]
+    fn parses_artist_compilations_and_features_separately() {
+        let album = json!({"uri": "spotify:album:a", "name": "Studio LP", "type": "ALBUM", "date": {"year": 2023}});
+        let single = json!({"uri": "spotify:album:s", "name": "Hit Single", "type": "SINGLE", "date": {"year": 2024}});
+        let comp = json!({"uri": "spotify:album:c", "name": "Greatest Hits", "type": "COMPILATION", "date": {"year": 2025}});
+        let feat = json!({
+            "uri": "spotify:album:f",
+            "name": "Collab Album",
+            "type": "ALBUM",
+            "date": {"year": 2024},
+            "artists": {"items": [{"uri": "spotify:artist:other", "profile": {"name": "Other Artist"}}]}
+        });
+        let v = json!({"data": {"artistUnion": {
+            "uri": "spotify:artist:a1",
+            "profile": {"name": "Main Artist"},
+            "discography": {
+                "albums": {"totalCount": 1, "items": [{"releases": {"items": [album]}}]},
+                "singles": {"totalCount": 1, "items": [{"releases": {"items": [single]}}]},
+                "compilations": {"totalCount": 1, "items": [{"releases": {"items": [comp]}}]},
+                "popularReleasesAlbums": {"items": []}
+            },
+            "relatedContent": {
+                "appearsOn": {"totalCount": 1, "items": [{"releases": {"items": [feat]}}]}
+            }
+        }}});
+        let a = parse_artist(&v, "spotify:artist:a1");
+        assert_eq!(a.albums.len(), 1);
+        assert_eq!(a.singles.len(), 1);
+        assert_eq!(a.compilations.len(), 1);
+        assert_eq!(a.compilations[0].title, "Greatest Hits");
+        assert_eq!(a.appears_on.len(), 1);
+        assert_eq!(a.appears_on[0].title, "Collab Album");
+        assert_eq!(a.appears_on[0].subtitle, "2024 · Other Artist");
     }
 
     #[test]
@@ -4053,5 +4929,108 @@ mod tests {
         assert_eq!(cards[0].kind, EntityKind::Artist);
         assert!(cards[0].round);
         assert_eq!(cards[0].art.sources[0].url, "https://i.scdn.co/image/abc");
+    }
+
+    #[test]
+    fn converts_iso_from_ms_and_liked_local_episodes() {
+        assert_eq!(iso_from_ms(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso_from_ms(1_700_000_000_000), "2023-11-14T22:13:20Z");
+        let v = serde_json::json!({
+            "contents": {
+                "items": [
+                    { "uri": "spotify:track:abc", "attributes": { "timestamp": "1700000000000" } },
+                    { "uri": "spotify:episode:ep1", "attributes": { "timestamp": "1700000000000" } }
+                ]
+            }
+        });
+        let entries = extract_liked_episode_entries(&v);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, "spotify:episode:ep1");
+        assert_eq!(entries[0].1, "2023-11-14T22:13:20Z");
+        let ep = crate::podcast::Episode {
+            uri: "spotify:episode:ep1".into(),
+            name: "Imported Song".into(),
+            show_name: "Local Files".into(),
+            publisher: "h0id_".into(),
+            duration_ms: 123_000,
+            playable: true,
+            ..Default::default()
+        };
+        let track = episode_to_liked_track(&ep, entries[0].1.clone());
+        assert_eq!(track.artist_names, "h0id_");
+        assert_eq!(track.album.as_ref().map(|a| a.name.as_str()), Some("Local Files"));
+        assert_eq!(track.added_at, "2023-11-14T22:13:20Z");
+    }
+
+    #[test]
+    fn parses_local_tracks_in_graphql_playlist_page() {
+        let pl = serde_json::json!({
+            "content": {
+                "items": [
+                    {
+                        "uid": "u1",
+                        "addedAt": { "isoString": "2026-01-01T00:00:00Z" },
+                        "itemV2": {
+                            "__typename": "TrackResponseWrapper",
+                            "data": {
+                                "__typename": "Track",
+                                "uri": "spotify:track:t1",
+                                "name": "Cloud Song",
+                                "trackDuration": { "totalMilliseconds": 180000 },
+                                "artists": { "items": [{ "uri": "spotify:artist:a1", "profile": { "name": "Artist" } }] },
+                                "albumOfTrack": { "uri": "spotify:album:al1", "name": "Album", "coverArt": { "sources": [] } }
+                            }
+                        }
+                    },
+                    {
+                        "uid": "u2",
+                        "addedAt": { "isoString": "2026-01-02T00:00:00Z" },
+                        "itemV2": {
+                            "__typename": "LocalTrackResponseWrapper",
+                            "data": {
+                                "__typename": "LocalTrack",
+                                "uri": "spotify:local:Daft+Punk:RAM:Instant+Crush:337",
+                                "name": "Instant Crush",
+                                "artistName": "Daft Punk",
+                                "albumName": "RAM",
+                                "localTrackDuration": { "totalMilliseconds": 337000 }
+                            }
+                        }
+                    },
+                    {
+                        "uid": "u3",
+                        "addedAt": { "isoString": "2026-01-03T00:00:00Z" },
+                        "itemV2": {
+                            "__typename": "LocalTrackResponseWrapper",
+                            "_uri": "spotify:local:Boards+of+Canada:Geogaddi:Roygbiv:150",
+                            "data": {
+                                "__typename": "LocalTrack"
+                            }
+                        }
+                    }
+                ]
+            }
+        });
+        let mut page = PlaylistPage {
+            uri: "spotify:playlist:p1".into(),
+            ..Default::default()
+        };
+        let count = parse_graphql_playlist_page(&pl, &mut page);
+        assert_eq!(count, 3);
+        assert_eq!(page.uids, vec!["u1", "u2", "u3"]);
+        assert_eq!(page.tracks.len(), 3);
+        assert_eq!(page.tracks[0].uri, "spotify:track:t1");
+        assert_eq!(page.tracks[1].uri, "spotify:local:Daft+Punk:RAM:Instant+Crush:337");
+        assert_eq!(page.tracks[1].title, "Instant Crush");
+        assert_eq!(page.tracks[1].artist_names, "Daft Punk");
+        assert_eq!(page.tracks[1].album.as_ref().map(|a| a.name.as_str()), Some("RAM"));
+        assert_eq!(page.tracks[1].duration_ms, 337_000);
+        assert_eq!(page.tracks[1].added_at, "2026-01-02T00:00:00Z");
+        assert_eq!(page.tracks[2].uri, "spotify:local:Boards+of+Canada:Geogaddi:Roygbiv:150");
+        assert_eq!(page.tracks[2].title, "Roygbiv");
+        assert_eq!(page.tracks[2].artist_names, "Boards of Canada");
+        assert_eq!(page.tracks[2].album.as_ref().map(|a| a.name.as_str()), Some("Geogaddi"));
+        assert_eq!(page.tracks[2].duration_ms, 150_000);
+        assert_eq!(page.tracks[2].added_at, "2026-01-03T00:00:00Z");
     }
 }

@@ -35,6 +35,8 @@ fn login_screens() {
         stored_skin: Some(Skin::Glass),
         stored_theme: Default::default(),
         stored_window: None,
+        stored_startup_monitor: None,
+        monitors: Vec::new(),
         mini: mini::MiniWindow::default(),
     };
     let save = |h: &Headless, name: &str| {

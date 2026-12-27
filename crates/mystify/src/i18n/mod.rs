@@ -86,6 +86,7 @@ impl Language {
         Self::ALL.get(i).copied().unwrap_or_default()
     }
 
+    #[cfg(any(not(windows), test))]
     pub fn from_locale(locale: &str) -> Self {
         let code = locale
             .trim()
@@ -251,14 +252,15 @@ pub fn label(text: &str) -> &str {
     }
 }
 
-/// Translates the generic part of a card subtitle: `Album`, `Track · Artist`
-/// or `2024 · Single`.
+/// Translates the generic part of a card subtitle: `Album`, `Track · Artist`,
+/// `2024 · Single`, or `2024-11-08 · Single`.
 pub fn subtitle(text: &str) -> String {
     match text.split_once(" · ") {
-        Some((year, kind)) if year.bytes().all(|b| b.is_ascii_digit()) => {
-            format!("{year} · {}", label(kind))
+        Some((date, kind)) if is_iso_release_date(date) => {
+            format!("{} · {}", release_date(date, true), label(kind))
         }
         Some((kind, detail)) => format!("{} · {detail}", label(kind)),
+        None if is_iso_release_date(text) => release_date(text, true),
         None => label(text).to_owned(),
     }
 }
@@ -284,9 +286,42 @@ pub fn decimal_mark() -> char {
     }
 }
 
-/// A day in numbers, in the order the language writes it. The year may be left out.
-pub fn numeric_date(year: Option<i64>, month: u32, day: u32) -> String {
-    let mark = match current() {
+fn parse_iso_date(raw: &str) -> Option<(i64, Option<u32>, Option<u32>)> {
+    let date = raw.split('T').next()?;
+    let mut parts = date.split('-');
+    let ys = parts.next()?;
+    if ys.len() != 4 || !ys.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let year: i64 = ys.parse().ok()?;
+    let month = match parts.next() {
+        Some(ms) if ms.len() == 2 && ms.bytes().all(|b| b.is_ascii_digit()) => {
+            let m: u32 = ms.parse().ok()?;
+            if (1..=12).contains(&m) { Some(m) } else { return None }
+        }
+        Some(_) => return None,
+        None => None,
+    };
+    let day = match parts.next() {
+        Some(ds) if month.is_some() && ds.len() == 2 && ds.bytes().all(|b| b.is_ascii_digit()) => {
+            let d: u32 = ds.parse().ok()?;
+            if (1..=31).contains(&d) { Some(d) } else { return None }
+        }
+        Some(_) => return None,
+        None => None,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((year, month, day))
+}
+
+fn is_iso_release_date(s: &str) -> bool {
+    parse_iso_date(s).is_some()
+}
+
+fn numeric_date_for(lang: Language, year: Option<i64>, month: u32, day: u32) -> String {
+    let mark = match lang {
         Language::Chinese | Language::Japanese => {
             return year.map(|y| format!("{y}/")).unwrap_or_default() + &format!("{month}/{day}");
         }
@@ -294,6 +329,52 @@ pub fn numeric_date(year: Option<i64>, month: u32, day: u32) -> String {
         _ => '/',
     };
     format!("{day:02}{mark}{month:02}") + &year.map(|y| format!("{mark}{y}")).unwrap_or_default()
+}
+
+fn release_date_for(lang: Language, raw: &str, short_month: bool) -> String {
+    const FULL: [&str; 12] = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    ];
+    const SHORT: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let Some((year, month, day)) = parse_iso_date(raw) else {
+        return raw.to_owned();
+    };
+    match (month, day) {
+        (Some(m), Some(d)) => {
+            if lang == Language::English {
+                let name = if short_month { SHORT } else { FULL }[(m - 1) as usize];
+                format!("{name} {d}, {year}")
+            } else {
+                numeric_date_for(lang, Some(year), m, d)
+            }
+        }
+        (Some(m), None) => match lang {
+            Language::English => {
+                let name = if short_month { SHORT } else { FULL }[(m - 1) as usize];
+                format!("{name} {year}")
+            }
+            Language::Chinese | Language::Japanese => format!("{year}/{m}"),
+            Language::Russian | Language::Polish | Language::German | Language::Turkish => {
+                format!("{m:02}.{year}")
+            }
+            _ => format!("{m:02}/{year}"),
+        },
+        (None, _) => year.to_string(),
+    }
+}
+
+/// Formats an ISO release date (`YYYY-MM-DD`, `YYYY-MM`, or `YYYY`) for the current language.
+pub fn release_date(raw: &str, short_month: bool) -> String {
+    release_date_for(current(), raw, short_month)
+}
+
+/// A day in numbers, in the order the language writes it. The year may be left out.
+pub fn numeric_date(year: Option<i64>, month: u32, day: u32) -> String {
+    numeric_date_for(current(), year, month, day)
 }
 
 pub fn format_duration_long(ms: u64) -> String {
@@ -437,5 +518,24 @@ mod tests {
             map["Welcome to Mystify"],
             lookup(Language::Russian, "Welcome to Mystify").unwrap()
         );
+    }
+
+    #[test]
+    fn formats_release_dates_and_subtitles() {
+        assert_eq!(release_date_for(Language::English, "1997-05-21", false), "May 21, 1997");
+        assert_eq!(release_date_for(Language::English, "2024-11-08", true), "Nov 8, 2024");
+        assert_eq!(release_date_for(Language::English, "2024-11", false), "November 2024");
+        assert_eq!(release_date_for(Language::English, "2024-11", true), "Nov 2024");
+        assert_eq!(release_date_for(Language::English, "2024", false), "2024");
+        assert_eq!(release_date_for(Language::German, "2024-11-08", false), "08.11.2024");
+        assert_eq!(release_date_for(Language::German, "2024-11", false), "11.2024");
+        assert_eq!(release_date_for(Language::Japanese, "2024-11-08", false), "2024/11/8");
+        assert_eq!(release_date_for(Language::Japanese, "2024-11", false), "2024/11");
+        assert_eq!(release_date_for(Language::Spanish, "2024-11-08", false), "08/11/2024");
+        assert_eq!(release_date_for(Language::Spanish, "2024-11", false), "11/2024");
+        assert_eq!(release_date_for(Language::English, "bad-date", false), "bad-date");
+        assert_eq!(subtitle("2024-11-08 · Single"), "Nov 8, 2024 · Single");
+        assert_eq!(subtitle("2024-11 · Album"), "Nov 2024 · Album");
+        assert_eq!(subtitle("2024 · Single"), "2024 · Single");
     }
 }

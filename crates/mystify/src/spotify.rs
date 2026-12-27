@@ -45,9 +45,9 @@ impl Desk {
         let song = self.audio.now_playing.clone();
         let mix_editor = self.mixer.editor.is_some();
         let (mix_t, mix_full) = if mix_editor { self.mix_panel_motion(ctx) } else { (0., 0.) };
-        // Lyrics take the place of the page, everything else opens next to it.
+        // Lyrics take the place of the page, everything else opens next to it (so both can stay open).
         let pane_mode = !mix_editor && !matches!(self.v.pane, Pane::None | Pane::Lyrics);
-        let lyrics_mode = !mix_editor && self.v.pane == Pane::Lyrics;
+        let lyrics_mode = !mix_editor && (self.v.lyrics_open || self.v.pane == Pane::Lyrics);
         if pane_mode {
             self.v.last_pane = self.v.pane;
         }
@@ -364,7 +364,7 @@ impl Desk {
             for (i, label, route, on) in [
                 (Icon::Layers, "Extensions", Route::extensions(), matches!(self.route, Route::Extensions(_))),
                 (Icon::Folder, "Local files", Route::Files, self.route == Route::Files),
-                (Icon::Clock, "Recents", Route::Recents(0), matches!(self.route, Route::Recents(_))),
+                (Icon::Clock, "History", Route::Listening, self.route == Route::Listening),
             ] {
                 x -= 40.;
                 if icon(ui, label, sub(a, x, 14., 36., 36.), i, tr(label), on) {
@@ -481,7 +481,10 @@ impl Desk {
             let pad = if a.width() < 700. { 24. } else { 64. };
             self.verse(ui, a.shrink2(vec2(pad, 16.)), song, self.audio.position_ms, true);
             if icon(ui, "close-lyrics", sub(a, a.width() - 48., 12., 36., 36.), Icon::Close, tr("Close panel"), false) {
-                self.v.pane = Pane::None
+                self.v.lyrics_open = false;
+                if self.v.pane == Pane::Lyrics {
+                    self.v.pane = Pane::None
+                }
             }
         })
     }

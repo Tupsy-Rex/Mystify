@@ -6,7 +6,7 @@ use rust_glass::{
 };
 use mystify_core::readings::{self, LineReading};
 use std::rc::Rc;
-use sung::{look_of, looks, rest, rows, Row};
+use sung::{attached_supporting_words, focused_row, look_of, looks, next_supporting_transition, rest, rows, Row};
 
 /// Scale multiplier for the Lyrics → Text size setting (Small / Normal / Large).
 pub fn lyric_scale(size: usize) -> f32 {
@@ -42,10 +42,19 @@ struct Stack {
     /// First and last byte, where it goes, and the kana.
     ruby: Vec<(usize, usize, Vec2, Rc<TextLayout>)>,
     latin: Option<Rc<TextLayout>>,
+    /// Vertical offset and layout for an optional translated line.
+    translation: Option<(f32, Rc<TextLayout>)>,
     height: f32,
 }
 impl Stack {
-    fn new(ui: &mut Ui, words: &str, reading: Option<&LineReading>, show: [bool; 2], style: &TextStyle) -> Self {
+    fn new(
+        ui: &mut Ui,
+        words: &str,
+        translation_text: Option<&str>,
+        reading: Option<&LineReading>,
+        show: [bool; 2],
+        style: &TextStyle,
+    ) -> Self {
         let size = style.size;
         let kana = reading.map_or(&[][..], |r| if show[0] { &r.ruby } else { &[] });
         let main = ui.layout_text(words, &if kana.is_empty() { *style } else { style.leading(RUBY_LEADING) });
@@ -61,10 +70,19 @@ impl Stack {
         let latin = reading.filter(|r| show[1] && !r.roman.is_empty()).map(|r| ui.layout_text(&r.roman, &below));
         // The last line has no kana below it that need room.
         let base = main.size.y.max(size) - if ruby.is_empty() { 0. } else { size * 0.24 };
-        let height = base + latin.as_ref().map_or(0., |l| l.size.y);
-        Self { main, base, ruby, latin, height }
+        let after_latin = base + latin.as_ref().map_or(0., |l| l.size.y);
+        let tr_style = TextStyle { size: (size * 0.62).max(13.), weight: Weight::Medium, ..*style };
+        let translation = translation_text
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(|t| (after_latin + size * 0.14, ui.layout_text(t, &tr_style)));
+        let height = translation
+            .as_ref()
+            .map_or(after_latin, |(y, l)| *y + l.size.y);
+        Self { main, base, ruby, latin, translation, height }
     }
 }
+
 
 /// Three dots that light up one after the other until the singing goes on.
 fn dots(ui: &mut Ui, at: Vec2, size: f32, part: f32, shown: f32, dim: Color, still: bool) {
@@ -95,14 +113,28 @@ fn lyric_position(start_ms: u64, offset: i64) -> u64 {
     start_ms.saturating_add_signed(-offset)
 }
 
+/// Zero-allocation check for whether `l` has any non-instrumental text worth copying.
+fn has_copyable_lyrics(l: &lyrics::Lyrics) -> bool {
+    l.lines.iter().any(|line| {
+        let w = line.words.trim();
+        !w.is_empty() && w != "♪" && w != "♫"
+    })
+}
+
 /// Joins all non-empty lyric lines into clean plain text for copying, skipping instrumental markers.
 pub fn format_lyrics_text(l: &lyrics::Lyrics) -> String {
-    l.lines
-        .iter()
-        .map(|line| line.words.trim())
-        .filter(|w| !w.is_empty() && *w != "♪" && *w != "♫")
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out = Vec::with_capacity(l.lines.len());
+    for line in &l.lines {
+        let w = line.words.trim();
+        if w.is_empty() || w == "♪" || w == "♫" {
+            continue;
+        }
+        out.push(w);
+        if let Some(tr) = line.translation.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            out.push(tr);
+        }
+    }
+    out.join("\n")
 }
 
 #[test]
@@ -143,11 +175,10 @@ impl Desk {
                 search.focus = true;
                 ui.ctx.request_repaint();
             }
-            let full = format_lyrics_text(l);
-            if !full.is_empty()
+            if has_copyable_lyrics(l)
                 && icon(ui, "copy-lyrics", sub(foot, 38., 0., 34., 36.), Icon::Copy, tr("Copy full lyrics"), false)
             {
-                ui.ctx.copy_text(full);
+                ui.ctx.copy_text(format_lyrics_text(l));
                 ui.ctx.toast(Some(Icon::Check), tr("Copied lyrics"));
             }
             return false;
@@ -251,7 +282,17 @@ impl Desk {
     }
     pub fn verse(&mut self, ui: &mut Ui, a: Rect, song: &Track, pos: u64, big: bool) {
         let key = Route::Lyrics(song.uri.clone());
-        if song.uri.starts_with("spotify:track:") {
+        let has_lyrics_source =
+            song.uri.starts_with("spotify:track:") || local_files::is_local_uri(&song.uri);
+        if has_lyrics_source {
+            if song.uri.starts_with("spotify:track:") {
+                if let Ok(mut map) = self.jobs.tracks.lock() {
+                    if map.len() > 256 {
+                        map.clear();
+                    }
+                    map.entry(song.uri.clone()).or_insert_with(|| song.clone());
+                }
+            }
             self.ensure(&key)
         }
         let page = self.pages.get(&key).cloned();
@@ -261,7 +302,7 @@ impl Desk {
                 return;
             }
             center(ui, a, tr("Lyrics unavailable"), 21., Weight::Bold, WHITE);
-            if song.uri.starts_with("spotify:track:")
+            if has_lyrics_source
                 && pill(
                     ui,
                     "retry",
@@ -277,7 +318,8 @@ impl Desk {
         };
         let found = self.readings(&song.uri, l);
         let show = [!self.extra.no_furigana, self.extra.lyric_latin];
-        let synced = l.sync_type != "UNSYNCED";
+        let synced = l.sync_type != "UNSYNCED"
+            && !(l.lines.len() >= 2 && l.lines.iter().all(|line| line.start_ms == l.lines[0].start_ms));
         let playing = self.audio.is_playing();
         let width = a.width().min(1380.);
         // Left aligned on the color of the cover, and what is sung stays white.
@@ -309,25 +351,40 @@ impl Desk {
             let id = ui.make_id(("metric", wrap.to_bits(), size.to_bits(), source, show, song.duration_ms));
             let pad = size * 0.78;
             let reading = |i: usize| found.as_ref().and_then(|r| r.get(i));
+            let bg_style = TextStyle { size: (size * 0.68).max(13.), weight: Weight::Semibold, ..style };
+            let bg_gap = (size * 0.22).max(5.);
             // The rows and how high they are while they are shown.
-            let laid: Rc<Vec<(Row, f32)>> = ui.ctx.try_get(id).unwrap_or_else(|| {
-                let height = |r: &Row| match r.line {
-                    Some(i) => Stack::new(ui, &l.lines[i].words, reading(i), show, &style).height,
-                    None => size * 1.28,
-                };
-                let heights: Vec<f32> = rows(l, song.duration_ms).iter().map(height).collect();
-                let v = Rc::new(rows(l, song.duration_ms).into_iter().zip(heights).map(|(r, h)| (r, h + pad)).collect::<Vec<_>>());
+            let laid: Rc<(Vec<Row>, Vec<f32>)> = ui.ctx.try_get(id).unwrap_or_else(|| {
+                let all = rows(l, song.duration_ms);
+                let heights: Vec<f32> = all
+                    .iter()
+                    .map(|r| match r.line {
+                        Some(i) => {
+                            let lyric = &l.lines[i];
+                            let row_style = if lyric.is_background { &bg_style } else { &style };
+                            let mut h = Stack::new(ui, &lyric.words, lyric.translation.as_deref(), reading(i), show, row_style).height;
+                            if !lyric.is_background {
+                                if let Some(bg_text) = lyric.background_words.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                                    h += bg_gap + ui.layout_text(bg_text, &bg_style).size.y;
+                                }
+                            }
+                            h + if lyric.is_background { pad * 0.65 } else { pad }
+                        }
+                        None => size * 1.28 + pad,
+                    })
+                    .collect();
+                let v = Rc::new((all, heights));
                 ui.ctx.set(id, v.clone());
                 v
             });
-            if laid.is_empty() {
+            if laid.0.is_empty() {
                 return false;
             }
-            let active = if synced { laid.partition_point(|r| r.0.from <= now).checked_sub(1) } else { None };
+            let active = if synced { focused_row(&laid.0, l, now) } else { None };
             // The first line stands at the top until the song has got far enough to scroll.
             // Dots take no room before and after their time.
-            let height = |n: usize| if laid[n].0.line.is_some() || active == Some(n) { laid[n].1 } else { 0. };
-            let (lead, tail) = if synced { (size * 0.25, (b.height() - laid.last().unwrap().1).max(0.) * 0.5) } else { (0., 0.) };
+            let height = |n: usize| if laid.0[n].line.is_some() || active == Some(n) { laid.1[n] } else { 0. };
+            let (lead, tail) = if synced { (size * 0.25, (b.height() - *laid.1.last().unwrap()).max(0.) * 0.5) } else { (0., 0.) };
             let manual = ui.make_id("manual");
             if ui.ctx.input.scroll.y != 0. && ui.ctx.input.pointer.is_some_and(|p| b.contains(p)) {
                 ui.ctx.set(manual, ui.ctx.time + 3.)
@@ -338,14 +395,18 @@ impl Desk {
             let follow = synced && ui.ctx.time >= resume && (last != Some(n) || resume > 0.);
             let mode = if self.extra.reduce { LyricMode::Line } else { self.extra.lyric_mode };
             let tint = song.color.map(Color::hex).unwrap_or(accent_color()).lerp(WHITE, 0.80);
-            let mut next = laid.get(active.map_or(0, |n| n + 1)).map(|r| r.0.from.saturating_sub(now).max(1));
+            let mut next = laid.0.get(active.map_or(0, |n| n + 1)).map(|r| r.from.saturating_sub(now).max(1));
             let mut wake = |ms: u64| next = Some(next.map_or(ms, |n| n.min(ms)));
+            if let Some(ms) = next_supporting_transition(l, now) {
+                wake(ms);
+            }
             let fade = (b.height() * 0.22).min(size * 2.7);
             ScrollArea::new().id("lines").height(b.height()).fade(fade, fade).show(ui, |ui| {
                 ui.spacing = 0.;
                 ui.space(lead);
-                for (n, (line, full)) in laid.iter().enumerate() {
-                    let on = active == Some(n);
+                for (n, (line, full)) in laid.0.iter().zip(laid.1.iter()).enumerate() {
+                    let standalone_bg = line.line.is_some_and(|i| l.lines[i].is_background);
+                    let on = active == Some(n) || (synced && standalone_bg && now >= line.from && now < line.until);
                     let lit = ui.ctx.animate_bool(id.with(("focus", n)), on, Tuning::new(0.42, 0.86)).clamp(0., 1.);
                     let r = row(ui, if line.line.is_some() { *full } else { full * lit });
                     if !ui.clip.intersects(&r) {
@@ -388,7 +449,8 @@ impl Desk {
                         }
                         continue;
                     };
-                    let words = &l.lines[i].words;
+                    let lyric = &l.lines[i];
+                    let words = &lyric.words;
                     let (response, h) = hit(ui, i, r, words);
                     if response.clicked() && synced {
                         self.seek_active(lyric_position(line.from, self.extra.offset as i64));
@@ -396,15 +458,23 @@ impl Desk {
                     } else if response.secondary_clicked {
                         self.popup(ui.ctx, menus::Menu::Lyric { line: words.clone(), full: format_lyrics_text(l) });
                     }
-                    let Stack { main, base, ruby, latin, height } = Stack::new(ui, words, reading(i), show, &style);
+                    let row_style = if standalone_bg { &bg_style } else { &style };
+                    let Stack { main, base, ruby, latin, translation, height: lead_h } =
+                        Stack::new(ui, words, lyric.translation.as_deref(), reading(i), show, row_style);
+                    let attached = if standalone_bg { None } else { attached_supporting_words(lyric) };
+                    let bg_layout = attached.as_ref().map(|(bg_text, _, _)| ui.layout_text(bg_text, &bg_style));
+                    let total_h = lead_h + bg_layout.as_ref().map_or(0., |bl| bg_gap + bl.size.y);
                     let left = |x: &TextLayout| origin.x - x.size.x * if centered { 0.5 } else if l.is_rtl { 1. } else { 0. };
-                    let at = vec2(left(&main), r.center().y - height * 0.5);
-                    let scale = 1. + if self.extra.reduce { 0. } else { lit * if flat { 0.07 } else if big { 0.12 } else { 0.065 } };
-                    let dim = shade(active.is_some_and(|x| n < x), h);
-                    let bright = dim.lerp(WHITE, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) });
+                    let at = vec2(left(&main), r.center().y - total_h * 0.5);
+                    let grow_factor = if standalone_bg { 0.04 } else if flat { 0.07 } else if big { 0.12 } else { 0.065 };
+                    let scale = 1. + if self.extra.reduce { 0. } else { lit * grow_factor };
+                    let base_dim = shade(active.is_some_and(|x| n < x), h);
+                    let dim = if standalone_bg { base_dim.fade(0.78) } else { base_dim };
+                    let peak = if standalone_bg { WHITE.fade(0.84) } else { WHITE };
+                    let bright = dim.lerp(peak, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) });
                     // The last letters settle while the next line begins.
                     if synced && mode != LyricMode::Line && (on || lit > 0.01) {
-                        let glow = WHITE.fade(if on { 1. } else { lit });
+                        let glow = peak.fade(if on { 1. } else { lit });
                         let mut looks = looks(&line.words, words, &main, now, l.is_rtl, mode == LyricMode::Word, glow);
                         if !on {
                             for l in &mut looks {
@@ -435,11 +505,43 @@ impl Desk {
                     if let Some(l) = &latin {
                         ui.painter().text_scaled(vec2(left(l), at.y + base), l, dim.lerp(WHITE, lit).fade(0.72), scale, origin)
                     }
+                    if let Some((tr_y, tr_layout)) = &translation {
+                        ui.painter().text_scaled(vec2(left(tr_layout), at.y + *tr_y), tr_layout, dim.lerp(WHITE, lit).fade(0.76), scale, origin)
+                    }
+                    if let (Some((bg_text, bg_window, bg_words)), Some(bg_layout)) = (attached, bg_layout) {
+                        let bg_y = at.y + lead_h + bg_gap;
+                        let bg_at = vec2(left(&bg_layout), bg_y);
+                        let bg_sounding = synced && bg_window.is_some_and(|(s, e)| now >= s && now < e);
+                        let bg_dim = base_dim.fade(0.72);
+                        let bg_peak = WHITE.fade(0.84);
+                        let bg_lit = if bg_sounding { 1. } else if on { 0.85 } else { lit * 0.6 };
+                        let bg_bright = bg_dim.lerp(bg_peak, bg_lit);
+                        if synced && mode != LyricMode::Line && !bg_words.is_empty() && (on || lit > 0.01 || bg_sounding) {
+                            let bg_glow = bg_peak.fade(if bg_sounding || on { 0.85 } else { lit * 0.7 });
+                            let mut bg_looks = looks(&bg_words, bg_text, &bg_layout, now, l.is_rtl, mode == LyricMode::Word, bg_glow);
+                            if !bg_sounding && !on {
+                                for l in &mut bg_looks {
+                                    (l.1.lift, l.1.grow) = (l.1.lift * lit, l.1.grow * lit)
+                                }
+                            }
+                            ui.painter().text_sung(bg_at, &bg_layout, [bg_dim, bg_bright], scale, origin, |byte| look_of(&bg_looks, byte));
+                            if let Some(ms) = rest(&bg_words, now).filter(|_| bg_sounding || on) {
+                                wake(ms);
+                            }
+                        } else {
+                            ui.painter().text_scaled(bg_at, &bg_layout, bg_bright, scale, origin);
+                        }
+                    }
                 }
                 ui.space(tail);
             });
             if let Some(ms) = next.filter(|_| synced && playing) {
-                ui.ctx.request_repaint_after(Duration::from_millis(ms.max(if self.extra.eco { 33 } else { 8 })))
+                // The display paces what moves now. A timer would hold it below 120 Hz.
+                if ms <= 8 && !self.extra.eco {
+                    ui.ctx.request_repaint()
+                } else {
+                    ui.ctx.request_repaint_after(Duration::from_millis(ms.max(if self.extra.eco { 33 } else { 8 })))
+                }
             }
             if follow {
                 let y = (lead + (0..n).map(height).sum::<f32>() + (height(n) - b.height()) * 0.5).max(0.);

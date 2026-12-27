@@ -26,6 +26,10 @@ pub(super) struct Listening {
     history_disabled: bool,
     played: VecDeque<Played>,
     audible: Option<Played>,
+    /// Songs from before a restart, the latest first. Previous goes on with them.
+    earlier: VecDeque<Track>,
+    /// The song that came back after a restart, until another one plays.
+    resumed: Option<String>,
 }
 
 struct Played {
@@ -48,6 +52,7 @@ impl Listening {
     }
 
     pub(super) fn begin_context(&mut self, uri: &str, shuffle: &mut bool) {
+        self.forget_earlier();
         self.played.clear();
         self.audible = None;
         self.manual = false;
@@ -57,6 +62,11 @@ impl Listening {
             *shuffle = saved;
         }
         self.remember_shuffle(uri, *shuffle);
+    }
+
+    pub(super) fn forget_earlier(&mut self) {
+        self.earlier.clear();
+        self.resumed = None;
     }
 
     pub(super) fn remember_shuffle(&mut self, uri: &str, shuffle: bool) {
@@ -182,6 +192,9 @@ impl QueueModel {
     /// Only successful output starts and blend handovers belong in Previous.
     pub(super) fn started(&mut self, track: &Track, once: bool) -> bool {
         let history = &mut self.listening;
+        if history.resumed.as_ref().is_some_and(|uri| *uri != track.uri) {
+            history.resumed = None;
+        }
         if !history.history_disabled
             && track.narration.is_none()
             && history.recent.front() != Some(&track.uri)
@@ -213,6 +226,49 @@ impl QueueModel {
         self.from_context()
     }
 
+    /// The current song came back after a restart, and `earlier` was played before it.
+    pub(super) fn resume_after(&mut self, earlier: Vec<Track>) {
+        self.listening.resumed = self.current_track().map(|t| t.uri);
+        self.set_earlier(earlier);
+    }
+
+    /// Comes too late once another song plays.
+    pub(super) fn set_earlier(&mut self, tracks: Vec<Track>) {
+        if self.listening.resumed.is_some() {
+            self.listening.earlier = tracks.into();
+        }
+    }
+
+    /// Another device can hand the song back. That is no new start, so Previous still works.
+    pub(super) fn take_earlier(&mut self) -> Option<Vec<Track>> {
+        self.listening.resumed.take()?;
+        Some(std::mem::take(&mut self.listening.earlier).into())
+    }
+
+    /// A song that came back goes on from the middle, so its position says nothing about
+    /// whether it is to start over.
+    pub(super) fn leaves_resumed(&self) -> bool {
+        self.listening.resumed.is_some()
+            && self.listening.played.is_empty()
+            && !self.listening.earlier.is_empty()
+    }
+
+    fn previous_earlier(&mut self) -> Option<Track> {
+        let leaving = self.listening.audible.as_ref().map(|p| p.track.clone()).or_else(|| self.current_track())?;
+        while let Some(track) = self.listening.earlier.pop_front() {
+            if track.uri == leaving.uri || !track.is_playable() || self.is_blocked(&track) {
+                continue;
+            }
+            // Next leads back to it, and from there on through its list.
+            self.up_next.insert(0, leaving);
+            self.listening.audible = None;
+            self.listening.resumed = None;
+            self.listening.manual = true;
+            return Some(track);
+        }
+        None
+    }
+
     pub(super) fn previous_played(&mut self) -> Option<Track> {
         while let Some(entry) = self.listening.played.pop_front() {
             if self.is_blocked(&entry.track)
@@ -238,7 +294,7 @@ impl QueueModel {
             self.listening.manual = entry.manual;
             return Some(entry.track);
         }
-        None
+        self.previous_earlier()
     }
 }
 
@@ -463,6 +519,7 @@ impl Engine {
         self.sessions.saved.clear();
         self.state.sessions = self.sessions.info();
         self.sessions.undo = None;
+        self.queue.listening.forget_earlier();
         self.queue.listening.played.clear();
         self.queue.listening.audible = None;
         self.queue.listening.recent.clear();
@@ -1043,6 +1100,76 @@ mod tests {
         q.started(&back, false);
         assert_eq!(q.next_track(false).unwrap().title, "x");
         assert_eq!(q.next_track(false).unwrap().title, "b");
+    }
+
+    fn restored(played: Vec<Track>, shuffle: bool) -> Engine {
+        let (mut e, _) = engine();
+        e.queue.shuffle = shuffle;
+        e.apply_meta_command(Restore {
+            label: "list".into(),
+            uri: "spotify:playlist:l".into(),
+            tracks: vec![track("z"), track("a"), track("b")],
+            index: 1,
+            position_ms: 90_000,
+            volume: 1.,
+            played: Some(played),
+        });
+        assert!(e.pending.is_none(), "restoring does not start anything");
+        e
+    }
+
+    fn step(e: &mut Engine, command: PlayerCommand) -> String {
+        assert!(e.apply_meta_command(command));
+        let track = e.pending.take().unwrap();
+        e.queue.started(&track, false);
+        track.title
+    }
+
+    #[test]
+    fn previous_goes_on_with_songs_from_before_a_restart() {
+        // The song that is restored was the last one played.
+        let played = || vec![track("a"), track("x"), track("y")];
+        for resumed in [false, true] {
+            let mut e = restored(played(), false);
+            if resumed {
+                e.queue.started(&track("a"), false);
+            }
+            assert!(e.queue.leaves_resumed(), "it does not start over first");
+            assert_eq!(step(&mut e, Previous), "x");
+            assert!(!e.queue.leaves_resumed());
+            assert_eq!(step(&mut e, Previous), "y");
+            for title in ["x", "a", "b"] {
+                assert_eq!(step(&mut e, Next), title);
+            }
+            assert_eq!(step(&mut e, Previous), "a");
+        }
+        let mut e = restored(played(), true);
+        assert_eq!(step(&mut e, Previous), "x");
+        assert_eq!(step(&mut e, Next), "a");
+    }
+
+    #[test]
+    fn earlier_songs_arrive_late_and_survive_a_transfer_but_not_a_new_start() {
+        let mut e = restored(Vec::new(), false);
+        assert!(!e.queue.leaves_resumed());
+        e.apply_meta_command(SetEarlier(vec![track("x")]));
+        e.apply_meta_command(Transfer {
+            label: "list".into(),
+            uri: "spotify:playlist:l".into(),
+            tracks: vec![track("a"), track("b")],
+            index: 0,
+            position_ms: 90_000,
+            paused: true,
+        });
+        assert!(e.queue.leaves_resumed());
+        assert_eq!(step(&mut e, Previous), "x");
+
+        let mut e = restored(vec![track("x")], false);
+        e.apply_meta_command(playlist("new"));
+        e.pending = None;
+        e.apply_meta_command(SetEarlier(vec![track("x")]));
+        assert!(!e.queue.leaves_resumed());
+        assert!(!e.apply_meta_command(Previous));
     }
 
     #[test]

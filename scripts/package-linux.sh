@@ -38,6 +38,7 @@ install -Dm644 "$root/assets/logo-256.png" "$app/usr/share/icons/hicolor/256x256
 install -Dm644 "$root/LICENSE" "$app/usr/share/licenses/mystify/LICENSE"
 install -Dm644 "$root/crates/mystify-core/src/playplay/data/NOTICE.md" "$app/usr/share/licenses/mystify/NOTICE-playplay.md"
 install -Dm644 "$root/crates/mystify-core/src/readings/data/NOTICE.md" "$app/usr/share/licenses/mystify/NOTICE-readings.md"
+install -Dm644 "$root/crates/mystify-core/src/cast/NOTICE.md" "$app/usr/share/licenses/mystify/NOTICE-cast.md"
 ln -s usr/bin/Mystify "$app/AppRun"
 ln -s usr/share/applications/mystify.desktop "$app/mystify.desktop"
 ln -s usr/share/icons/hicolor/256x256/apps/mystify.png "$app/mystify.png"

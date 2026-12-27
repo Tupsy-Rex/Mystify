@@ -54,6 +54,7 @@ impl Desk {
             }
             Event::Credits(uri, result) => self.credits_loaded(ctx, &uri, result),
             Event::ConnectTracks(requested, tracks) => self.remote_tracks_loaded(requested, tracks),
+            Event::Earlier(tracks) => self.player.send(PlayerCommand::SetEarlier(tracks)),
             Event::ExtensionTracks(run, id, tracks, to) => self.extension_tracks(run, id, tracks, to),
             Event::PickedExtension(Some(path)) => self.install_extension(ctx, std::path::Path::new(&path)),
             Event::PickedExtension(None) => (),
@@ -61,6 +62,12 @@ impl Desk {
             Event::PickedBackground(None) => (),
             Event::PickedTheme(Some(path)) => self.install_theme(ctx, std::path::Path::new(&path)),
             Event::PickedTheme(None) => (),
+            Event::Speakers(found) => self.v.casting.speakers = found,
+            Event::CastStarted(id, result) => self.cast_started(ctx, &id, result),
+            Event::UpnpDevices(found) => self.v.casting.upnp.devices = found,
+            Event::UpnpUpdate(snap) => self.upnp_update(ctx, snap),
+            Event::UpnpError(id, msg) => self.upnp_error(ctx, &id, msg),
+            Event::UpnpStopped(id) => self.upnp_stopped(ctx, &id),
             Event::PictureShared(result) => self.picture_shared(ctx, result),
             Event::DownloadProgress(uri, title, done, total) => self.download_progress(ctx, &uri, &title, done, total),
             Event::DownloadDone(uri, outcome) => self.download_done(ctx, &uri, outcome),
@@ -158,6 +165,9 @@ impl Desk {
         match page.as_ref() {
             Page::Artist(_) | Page::Album(_) | Page::Show(..) | Page::Episode(_) => self.check_saved(r.uri()),
             Page::List(l) => {
+                if is_refreshable_playlist(&r) {
+                    self.v.playlist_refreshed.insert(r.clone(), Instant::now());
+                }
                 if l.owner != "You" && l.uri != LIKED {
                     self.check_saved(&l.uri)
                 }
@@ -268,9 +278,20 @@ impl Desk {
         if self.pages.len() <= 12 {
             return;
         }
+        let active_lyrics = self
+            .audio
+            .now_playing
+            .as_ref()
+            .map(|t| t.uri.as_str());
+        let local_lyrics = self
+            .local
+            .now_playing
+            .as_ref()
+            .map(|t| t.uri.as_str());
         self.pages.retain(|k, _| {
             *k == self.route
                 || matches!(k, Route::Profile | Route::Home(_) | Route::Library(_) | Route::Releases)
+                || matches!(k, Route::Lyrics(u) if active_lyrics == Some(u.as_str()) || local_lyrics == Some(u.as_str()))
                 || k.uri() == LIKED
                 || (matches!(k, Route::Search(_)) && (self.v.past.contains(k) || self.v.forward.contains(k)))
                 || Some(k) == self.v.restore.as_ref()

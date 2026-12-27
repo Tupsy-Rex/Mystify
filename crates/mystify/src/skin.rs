@@ -127,6 +127,7 @@ impl Desk {
         self.art.clear(ctx);
         ctx.close_popups();
         // The page this was chosen on would vanish under them.
+        self.v.lyrics_open = false;
         if self.v.pane == Pane::Lyrics {
             self.v.pane = Pane::None
         }

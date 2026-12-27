@@ -94,6 +94,42 @@ impl QueueModel {
 
     pub fn set_context(&mut self, label: String, uri: String, tracks: Vec<Track>, start: usize) {
         if tracks.is_empty() { return; }
+        let same_shuffled_context = self.shuffle
+            && !uri.is_empty()
+            && self.context_uri == uri
+            && self.shuffle_order.len() == self.context_tracks.len()
+            && self.context_tracks.len() == tracks.len()
+            && self
+                .context_tracks
+                .iter()
+                .zip(&tracks)
+                .all(|(a, b)| a.uri == b.uri);
+        if same_shuffled_context {
+            let idx = start.min(tracks.len() - 1);
+            self.context_label = label;
+            self.context_tracks = tracks;
+            self.context_index = idx;
+            self.up_next.clear();
+            self.autoplay_tracks.clear();
+            self.autoplay_next = 0;
+            self.autoplay_current = None;
+            self.revision = self.revision.wrapping_add(1);
+            if let Some(pos) = self.shuffle_order.iter().position(|&i| i == idx) {
+                if pos > self.shuffle_pos {
+                    // Place the chosen unplayed track right after the current slot without
+                    // resetting shuffle_pos or re-adding already-played tracks.
+                    let next_pos = (self.shuffle_pos + 1).min(self.shuffle_order.len() - 1);
+                    self.shuffle_order.swap(next_pos, pos);
+                    self.shuffle_pos = next_pos;
+                } else if pos < self.shuffle_pos {
+                    // Move an already-played track to the current slot while keeping the
+                    // remaining unplayed tail intact.
+                    let chosen = self.shuffle_order.remove(pos);
+                    self.shuffle_order.insert(self.shuffle_pos, chosen);
+                }
+            }
+            return;
+        }
         self.replace_context(label, uri, tracks, start);
         self.reset_shuffle(self.context_index);
     }
@@ -445,6 +481,17 @@ impl QueueModel {
         self.context_index = idx;
         self.autoplay_current = None;
         if self.shuffle {
+            if self.shuffle_order.len() == self.context_tracks.len() {
+                if let Some(pos) = self.shuffle_order.iter().position(|&i| i == idx) {
+                    if pos > self.shuffle_pos {
+                        self.shuffle_pos = pos;
+                    } else if pos < self.shuffle_pos {
+                        let chosen = self.shuffle_order.remove(pos);
+                        self.shuffle_order.insert(self.shuffle_pos, chosen);
+                    }
+                    return Some(track);
+                }
+            }
             self.reset_shuffle(idx);
         }
         Some(track)
@@ -474,7 +521,7 @@ impl QueueModel {
         let shuffled = self.shuffle && self.shuffle_order.len() == len;
         let start = if shuffled { self.shuffle_pos } else { self.context_index } + 1;
         let wrap = match (self.repeat, shuffled) {
-            (RepeatMode::Context, true) => len,
+            (RepeatMode::Context, true) => start.min(len),
             (RepeatMode::Context, false) => start.min(len),
             _ => 0,
         };

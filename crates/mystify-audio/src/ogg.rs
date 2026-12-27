@@ -95,6 +95,69 @@ pub fn ogg_stream_bounds(data: &[u8]) -> Result<(usize, usize), String> {
     Ok((start, end))
 }
 
+/// Like [`ogg_stream_bounds`], but walks Ogg page headers on disk via `Seek`
+/// without reading the entire audio file into RAM.
+pub fn ogg_file_bounds(path: &std::path::Path) -> Result<(u64, u64), String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).map_err(|e| format!("open ogg: {e}"))?;
+    let file_len = file
+        .metadata()
+        .map_err(|e| format!("stat ogg: {e}"))?
+        .len();
+    let mut offset = 0u64;
+    let mut header = [0u8; 27];
+    let mut lacing = [0u8; 255];
+    let mut probe = [0u8; 7];
+    let mut start: Option<u64> = None;
+
+    while offset + 27 <= file_len {
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|e| format!("seek ogg: {e}"))?;
+        file.read_exact(&mut header)
+            .map_err(|e| format!("read ogg header: {e}"))?;
+        if &header[0..4] != b"OggS" {
+            if start.is_some() {
+                break;
+            }
+            return Err(format!("invalid Ogg page at {offset}"));
+        }
+        let segments = header[26] as usize;
+        let header_size = 27u64 + segments as u64;
+        if offset + header_size > file_len {
+            if start.is_some() {
+                break;
+            }
+            return Err("truncated Ogg page".into());
+        }
+        file.read_exact(&mut lacing[..segments])
+            .map_err(|e| format!("read ogg lacing: {e}"))?;
+        let body: u64 = lacing[..segments].iter().map(|&b| b as u64).sum();
+        let page_end = offset + header_size + body;
+        if page_end > file_len {
+            if start.is_some() {
+                break;
+            }
+            return Err("invalid Ogg page size".into());
+        }
+        if start.is_none() && body >= 7 {
+            file.read_exact(&mut probe)
+                .map_err(|e| format!("read vorbis ident: {e}"))?;
+            if probe[0] == 1 && &probe[1..7] == b"vorbis" {
+                start = Some(offset);
+            }
+        }
+        offset = page_end;
+    }
+
+    let Some(start) = start else {
+        return Err("no Vorbis header found in Ogg file".into());
+    };
+    if offset <= start {
+        return Err("no complete Ogg pages after Vorbis header".into());
+    }
+    Ok((start, offset))
+}
+
 /// Reads `(sample_rate, channels)` from the Vorbis identification header
 /// without decoding any audio packets.
 pub fn vorbis_info(data: &[u8]) -> Result<(u32, u16), String> {
@@ -196,6 +259,11 @@ mod tests {
         let end = data.len();
         data.extend_from_slice(&[0u8]);
         assert_eq!(ogg_stream_bounds(&data).unwrap(), (start, end));
+        let path = std::env::temp_dir().join(format!("mystify-ogg-bounds-{}.ogg", std::process::id()));
+        std::fs::write(&path, &data).unwrap();
+        let file_bounds = ogg_file_bounds(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(file_bounds, (start as u64, end as u64));
     }
 
     #[test]

@@ -404,6 +404,42 @@ impl Desk {
                 }
                 #[cfg(windows)]
                 this.startup_setting(ui);
+                if !this.v.monitors.is_empty() {
+                    let b = this.setting(ui, tr("Startup display"));
+                    let mut choices: Vec<(Option<String>, String)> =
+                        vec![(None, tr("Last used").to_owned())];
+                    for (id, label) in &this.v.monitors {
+                        choices.push((Some(id.clone()), label.clone()));
+                    }
+                    let labels: Vec<&str> = choices.iter().map(|(_, l)| l.as_str()).collect();
+                    let mut idx = this
+                        .extra
+                        .startup_monitor
+                        .as_deref()
+                        .and_then(|saved| {
+                            choices
+                                .iter()
+                                .position(|(id, _)| id.as_deref() == Some(saved))
+                        })
+                        .unwrap_or(0);
+                    let picked = ui.in_rect("startup-display", b, |ui| {
+                        ComboBox::new(&mut idx, &labels)
+                            .width(b.width())
+                            .max_height(260.)
+                            .show(ui)
+                    });
+                    if picked {
+                        let next = choices.get(idx).and_then(|(id, _)| id.clone());
+                        if next != this.extra.startup_monitor {
+                            this.extra.startup_monitor = next;
+                            this.save();
+                        }
+                    }
+                    setting_hint(
+                        ui,
+                        tr("Choose which monitor Mystify opens on, or remember the last window position."),
+                    );
+                }
                 let minimize = this.extra.close_behavior == CloseBehavior::MinimizeToTray;
                 if this.setting_switch(ui, tr("Close button should minimize the Mystify window"), minimize) {
                     this.extra.close_behavior = if minimize { CloseBehavior::Quit } else { CloseBehavior::MinimizeToTray };
@@ -443,11 +479,16 @@ impl Desk {
                     this.save();
                 }
                 setting_hint(ui, tr(this.extra.audio_quality.detail()));
+                setting_hint(
+                    ui,
+                    tr("Auto picks the best quality available. Lossless prefers FLAC and falls back to 320 kbps; requires Spotify Premium."),
+                );
+                // Always reserve the status row height so skipping songs never shifts the page layout.
+                let a = row(ui, 26.);
                 let format = &this.audio.format_label;
                 let badge = playback::stream_badge(format).filter(|_| this.audio.now_playing.is_some());
                 let display_format = playback::localized_format(format);
                 if let Some(badge) = badge {
-                    let a = row(ui, 26.);
                     let line = tf("Currently playing: {format}", &[("format", &display_format)]);
                     let text_w = ui.ctx.measure(&line, 12.5, Weight::Regular).x;
                     text(
@@ -463,11 +504,6 @@ impl Desk {
                     let b = rect(bx, a.center().y - 10., badge_w, 20.);
                     ui.painter().fill(b, Corner::Capsule, Color::hex(0x3b82f6));
                     center(ui, b, badge, 11., Weight::Semibold, WHITE);
-                } else {
-                    setting_hint(
-                        ui,
-                        tr("Auto picks the best quality available. Lossless prefers FLAC and falls back to 320 kbps; requires Spotify Premium."),
-                    );
                 }
                 if this.setting_switch(ui, tr("Normalize volume"), !this.extra.no_normalize) {
                     this.extra.no_normalize ^= true;
@@ -938,20 +974,40 @@ impl Desk {
                     }
                     ui.ctx.request_repaint_after(Duration::from_millis(33));
                 }
-                let a = this.setting(ui, tr("Cache limit after restart"));
-                let limits = [128, 256, 512, 1024, 2048];
-                let mut i = limits
-                    .iter()
-                    .position(|v| *v == this.prefs.audio_cache_limit_mb)
-                    .unwrap_or(2);
-                if ui
-                    .in_rect("limit", a, |ui| {
-                        ui.add(Segmented::new(&mut i, &["128", "256", "512", "1G", "2G"]).width(a.width()))
-                    })
-                    .changed()
-                {
-                    this.prefs.audio_cache_limit_mb = limits[i];
-                    this.save()
+                let a = this.setting(ui, tr("Cache limit"));
+                let track = sub(a, 0., 1., (a.width() - 68.).max(60.), 32.);
+                let preview_id = ui.make_id("cache-limit-preview");
+                let preview: Option<usize> = ui.ctx.try_get(preview_id).flatten();
+                let mut step = preview
+                    .unwrap_or_else(|| cache_limit_index(this.prefs.audio_cache_limit_mb))
+                    as f32;
+                let r = ui.in_rect("limit", track, |ui| {
+                    ui.add(
+                        Slider::new(&mut step, 0.0..=(CACHE_LIMITS_MB.len() - 1) as f32)
+                            .step(1.)
+                            .width(track.width())
+                            .scale(0.72)
+                            .tint(accent_color()),
+                    )
+                });
+                ui.ctx.access_label(r.id, tr("Cache limit"));
+                let idx = (step.round() as usize).min(CACHE_LIMITS_MB.len() - 1);
+                right(
+                    ui,
+                    sub(a, a.width() - 62., 0., 62., 34.),
+                    CACHE_LIMIT_LABELS[idx],
+                    14.,
+                    Weight::Semibold,
+                    WHITE,
+                );
+                ui.ctx.set(preview_id, r.held.then_some(idx));
+                if !r.held && (r.released || r.changed()) {
+                    let next = CACHE_LIMITS_MB[idx];
+                    if next != this.prefs.audio_cache_limit_mb {
+                        this.prefs.audio_cache_limit_mb = next;
+                        this.save();
+                        this.jobs.apply_cache_limit(next * 1024 * 1024);
+                    }
                 }
                 ui.horizontal(|ui| {
                     let size = (this.v.cache_bytes.unwrap_or(0) / 1048576).to_string();
@@ -1144,6 +1200,17 @@ impl Desk {
     }
 }
 
+const CACHE_LIMITS_MB: [u64; 7] = [128, 256, 512, 1024, 2048, 5120, 10240];
+const CACHE_LIMIT_LABELS: [&str; 7] = ["128 MB", "256 MB", "512 MB", "1 GB", "2 GB", "5 GB", "10 GB"];
+
+fn cache_limit_index(mb: u64) -> usize {
+    CACHE_LIMITS_MB
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, &v)| v.abs_diff(mb))
+        .map_or(2, |(i, _)| i)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1156,5 +1223,17 @@ mod tests {
         assert!(labels.contains("All"));
         assert!(labels.contains("Audio"));
         assert!(labels.contains("Appearance"));
+    }
+
+    #[test]
+    fn cache_limit_steps_cover_128_mb_through_10_gb() {
+        assert_eq!(CACHE_LIMITS_MB, [128, 256, 512, 1024, 2048, 5120, 10240]);
+        assert_eq!(CACHE_LIMIT_LABELS.len(), CACHE_LIMITS_MB.len());
+        for (i, &mb) in CACHE_LIMITS_MB.iter().enumerate() {
+            assert_eq!(cache_limit_index(mb), i);
+        }
+        assert_eq!(cache_limit_index(64), 0);
+        assert_eq!(cache_limit_index(4096), 5);
+        assert_eq!(cache_limit_index(16384), 6);
     }
 }

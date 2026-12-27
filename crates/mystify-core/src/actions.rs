@@ -150,11 +150,94 @@ pub async fn remove_from_library(
 }
 
 pub async fn like_tracks(api: &ApiClient, uris: &[String]) -> Result<(), SpotifyError> {
-    add_to_library(api, uris, None).await
+    let (episode_uris, track_uris): (Vec<String>, Vec<String>) = uris
+        .iter()
+        .cloned()
+        .partition(|u| u.starts_with("spotify:episode:"));
+    if !track_uris.is_empty() {
+        add_to_library(api, &track_uris, None).await?;
+    }
+    if !episode_uris.is_empty() {
+        add_to_playlist(
+            api,
+            crate::catalog::LIKED_SONGS_URI,
+            &episode_uris,
+            PlaylistPosition::Top,
+            None,
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 pub async fn unlike_tracks(api: &ApiClient, uris: &[String]) -> Result<(), SpotifyError> {
-    remove_from_library(api, uris).await
+    let (episode_uris, track_uris): (Vec<String>, Vec<String>) = uris
+        .iter()
+        .cloned()
+        .partition(|u| u.starts_with("spotify:episode:"));
+    if !track_uris.is_empty() {
+        remove_from_library(api, &track_uris).await?;
+    }
+    if !episode_uris.is_empty() {
+        let pf = crate::Pathfinder::new(api.clone());
+        let resp = pf
+            .web(
+                "fetchPlaylist",
+                json!({
+                    "uri": crate::catalog::LIKED_SONGS_URI,
+                    "offset": 0,
+                    "limit": 100,
+                    "enableWatchFeedEntrypoint": false
+                }),
+            )
+            .await?;
+        let mut uids: Vec<String> = Vec::new();
+        let collect_uids = |v: &Value, uids: &mut Vec<String>| {
+            if let Some(items) = v
+                .pointer("/data/playlistV2/content/items")
+                .and_then(|x| x.as_array())
+            {
+                for it in items {
+                    let uri = it
+                        .pointer("/itemV2/data/uri")
+                        .and_then(|u| u.as_str())
+                        .or_else(|| it.pointer("/itemV2/_uri").and_then(|u| u.as_str()));
+                    if let (Some(u), Some(uid)) =
+                        (uri, it.get("uid").and_then(|u| u.as_str()))
+                    {
+                        if episode_uris.iter().any(|e| e == u) && !uid.is_empty() {
+                            uids.push(uid.to_string());
+                        }
+                    }
+                }
+            }
+        };
+        collect_uids(&resp, &mut uids);
+        let total = resp
+            .pointer("/data/playlistV2/content/totalCount")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(0);
+        let mut offset = 100u64;
+        while uids.is_empty() && offset < total {
+            let page = pf
+                .web(
+                    "fetchPlaylist",
+                    json!({
+                        "uri": crate::catalog::LIKED_SONGS_URI,
+                        "offset": offset,
+                        "limit": 100,
+                        "enableWatchFeedEntrypoint": false
+                    }),
+                )
+                .await?;
+            collect_uids(&page, &mut uids);
+            offset += 100;
+        }
+        if !uids.is_empty() {
+            remove_from_playlist(api, crate::catalog::LIKED_SONGS_URI, &uids).await?;
+        }
+    }
+    Ok(())
 }
 
 pub async fn pin_library_item(api: &ApiClient, uri: &str) -> Result<(), SpotifyError> {
@@ -250,6 +333,29 @@ impl PlaylistPosition {
     }
 }
 
+fn playlist_add_changes_body(
+    item_uris: &[String],
+    position: &PlaylistPosition,
+    ts_ms: u64,
+) -> Value {
+    let ts = ts_ms.to_string();
+    let mut add = Map::new();
+    match position {
+        PlaylistPosition::Top => {
+            add.insert("addFirst".into(), json!(true));
+        }
+        PlaylistPosition::Bottom | PlaylistPosition::BeforeUid(_) | PlaylistPosition::AfterUid(_) => {
+            add.insert("addLast".into(), json!(true));
+        }
+    }
+    let items: Vec<Value> = item_uris
+        .iter()
+        .map(|uri| json!({ "uri": uri, "attributes": { "timestamp": ts } }))
+        .collect();
+    add.insert("items".into(), Value::Array(items));
+    list_changes(vec![json!({ "kind": "ADD", "add": Value::Object(add) })])
+}
+
 pub async fn add_to_playlist(
     api: &ApiClient,
     playlist_uri: &str,
@@ -260,11 +366,19 @@ pub async fn add_to_playlist(
     if item_uris.is_empty() {
         return Ok(());
     }
+    let has_local = item_uris.iter().any(|u| crate::local_files::is_local_uri(u));
+    if has_local && matches!(position, PlaylistPosition::Top | PlaylistPosition::Bottom) {
+        let body = playlist_add_changes_body(item_uris, &position, now_ms());
+        SpClient::new(api.clone())
+            .playlist_changes_json(playlist_uri, &body)
+            .await?;
+        return Ok(());
+    }
     let interaction = match interaction_id {
         Some(id) => json!(id),
         None => Value::Null,
     };
-    web(
+    let res = web(
         api,
         "addToPlaylist",
         json!({
@@ -274,7 +388,15 @@ pub async fn add_to_playlist(
             "interactionId": interaction
         }),
     )
-    .await?;
+    .await;
+    if has_local && res.is_err() {
+        let body = playlist_add_changes_body(item_uris, &PlaylistPosition::Bottom, now_ms());
+        SpClient::new(api.clone())
+            .playlist_changes_json(playlist_uri, &body)
+            .await?;
+        return Ok(());
+    }
+    res?;
     Ok(())
 }
 
@@ -813,5 +935,29 @@ mod tests {
         assert_eq!(p["fromUid"], "u");
         let p = PlaylistPosition::AfterUid("u".into()).to_graphql_value();
         assert_eq!(p["moveType"], "AFTER_UID");
+    }
+
+    #[test]
+    fn playlist_add_changes_body_shape() {
+        let uris = vec![
+            "spotify:local:Daft+Punk:RAM:Instant+Crush:337".to_string(),
+            "spotify:track:abc".to_string(),
+        ];
+        let top = playlist_add_changes_body(&uris, &PlaylistPosition::Top, 123456);
+        let op = &top["deltas"][0]["ops"][0];
+        assert_eq!(op["kind"], "ADD");
+        assert_eq!(op["add"]["addFirst"], true);
+        assert!(op["add"].get("addLast").is_none());
+        assert_eq!(op["add"]["items"][0]["uri"], uris[0]);
+        assert_eq!(op["add"]["items"][0]["attributes"]["timestamp"], "123456");
+        assert_eq!(op["add"]["items"][1]["uri"], uris[1]);
+
+        let bottom = playlist_add_changes_body(&uris, &PlaylistPosition::Bottom, 789);
+        assert_eq!(bottom["deltas"][0]["ops"][0]["add"]["addLast"], true);
+        assert!(bottom["deltas"][0]["ops"][0]["add"].get("addFirst").is_none());
+        assert_eq!(bottom["deltas"][0]["ops"][0]["add"]["items"][0]["attributes"]["timestamp"], "789");
+
+        let before = playlist_add_changes_body(&uris, &PlaylistPosition::BeforeUid("u1".into()), 42);
+        assert_eq!(before["deltas"][0]["ops"][0]["add"]["addLast"], true);
     }
 }

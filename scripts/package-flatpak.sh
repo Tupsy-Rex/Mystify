@@ -38,6 +38,7 @@ sed "s/^Icon=.*/Icon=$id/" "$root/assets/linux/mystify.desktop" > "$files/share/
 install -Dm644 "$root/LICENSE" "$files/share/licenses/$id/LICENSE"
 install -Dm644 "$root/crates/mystify-core/src/playplay/data/NOTICE.md" "$files/share/licenses/$id/NOTICE-playplay.md"
 install -Dm644 "$root/crates/mystify-core/src/readings/data/NOTICE.md" "$files/share/licenses/$id/NOTICE-readings.md"
+install -Dm644 "$root/crates/mystify-core/src/cast/NOTICE.md" "$files/share/licenses/$id/NOTICE-cast.md"
 
 # Names on the bus: the password manager, media keys, and the tray icon.
 flatpak build-finish "$app" \

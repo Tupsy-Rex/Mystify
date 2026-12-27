@@ -58,6 +58,13 @@ fn insert_at(uids: &[String], pos: &Position, fallback: usize) -> usize {
         Position::AfterUid(k) => uids.iter().position(|x| x == k).map_or(fallback, |j| j + 1),
     }
 }
+
+fn normalize_playlist_track(mut t: Track) -> Track {
+    if local_files::is_local_uri(&t.uri) {
+        t.uri = local_files::spotify_playlist_uri(&t);
+    }
+    t
+}
 impl Change {
     fn message(&self) -> &'static str {
         match self {
@@ -139,12 +146,18 @@ impl Change {
             Public(u, on) => actions::set_playlist_public(a, user, &u, on).await?,
             Delete(u) if u.contains(":folder:") => actions::delete_folder(a, user, &u).await?,
             Delete(u) => actions::delete_playlist(a, user, &u).await?,
-            Add(u, t, _) => actions::add_to_playlist(a, &u, &[t.uri], Position::Bottom, None).await?,
+            Add(u, t, _) => {
+                let uri = local_files::spotify_playlist_uri(&t);
+                actions::add_to_playlist(a, &u, &[uri], Position::Bottom, None).await?
+            }
             AddMany(u, ts, _) => {
-                let uris: Vec<String> = ts.into_iter().map(|t| t.uri).collect();
+                let uris: Vec<String> = ts.iter().map(local_files::spotify_playlist_uri).collect();
                 actions::add_to_playlist(a, &u, &uris, Position::Bottom, None).await?;
             }
-            Restore(u, t, pos) => actions::add_to_playlist(a, &u, &[t.uri], pos, None).await?,
+            Restore(u, t, pos) => {
+                let uri = local_files::spotify_playlist_uri(&t);
+                actions::add_to_playlist(a, &u, &[uri], pos, None).await?
+            }
             Remove(u, id) => actions::remove_from_playlist(a, &u, &[id]).await?,
             Move(u, id, pos) => actions::move_playlist_items(a, &u, &[id], pos).await?,
             Place(u, pos) => actions::move_in_rootlist(a, user, &[u], pos).await?,
@@ -250,19 +263,19 @@ impl Change {
                         l.description = d.clone()
                     }
                     Add(_, t, _) => {
-                        l.tracks.push(t.clone());
+                        l.tracks.push(normalize_playlist_track(t.clone()));
                         l.uids.push(String::new())
                     }
                     AddMany(_, ts, _) => {
                         for t in ts {
-                            l.tracks.push(t.clone());
+                            l.tracks.push(normalize_playlist_track(t.clone()));
                             l.uids.push(String::new())
                         }
                     }
                     Restore(_, t, pos) => {
                         l.uids.resize(l.tracks.len(), String::new());
                         let i = insert_at(&l.uids, pos, l.tracks.len());
-                        l.tracks.insert(i, t.clone());
+                        l.tracks.insert(i, normalize_playlist_track(t.clone()));
                         l.uids.insert(i, String::new());
                     }
                     Remove(_, id) | Move(_, id, _)
@@ -431,7 +444,11 @@ impl Desk {
         tokio::spawn(async move {
             let result = match tokio::time::timeout(Duration::from_secs(40), c.apply(&j)).await {
                 Ok(Ok(new)) => Ok(new),
-                _ => Err(tr("Couldn’t save changes. Refreshing from Spotify.")),
+                Ok(Err(e)) => {
+                    eprintln!("change failed: {e}");
+                    Err(tr("Couldn’t save changes. Refreshing from Spotify."))
+                }
+                Err(_) => Err(tr("Couldn’t save changes. Refreshing from Spotify.")),
             };
             j.send(Event::Changed(result));
         });
@@ -513,7 +530,18 @@ impl Desk {
         }
     }
     pub fn like(&mut self, ctx: &mut Context, t: &Track) {
-        if t.uri.starts_with("spotify:episode:") {
+        let is_liked_episode = t.uri.starts_with("spotify:episode:")
+            && (self.likes.contains(&t.uri)
+                || t.album.is_some()
+                || self.route == Route::item(LIKED));
+        if t.uri.starts_with("spotify:track:") || is_liked_episode {
+            if !self.pages.contains_key(&Route::item(LIKED)) {
+                self.reload(Route::item(LIKED));
+                ctx.toast(Some(Icon::Clock), tr("Refreshing Liked Songs"));
+                return;
+            }
+            self.change(ctx, Like(t.clone(), !self.saved(&t.uri)))
+        } else if t.uri.starts_with("spotify:episode:") {
             self.change(
                 ctx,
                 Save(
@@ -526,13 +554,6 @@ impl Desk {
                     !self.saved(&t.uri),
                 ),
             )
-        } else if t.uri.starts_with("spotify:track:") {
-            if !self.pages.contains_key(&Route::item(LIKED)) {
-                self.reload(Route::item(LIKED));
-                ctx.toast(Some(Icon::Clock), tr("Refreshing Liked Songs"));
-                return;
-            }
-            self.change(ctx, Like(t.clone(), !self.saved(&t.uri)))
         }
     }
 }

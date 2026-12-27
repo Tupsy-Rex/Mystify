@@ -132,8 +132,12 @@ pub enum AddCheck {
     Ready,
 }
 
-fn check_add(list: &PlaylistPage, uri: &str) -> AddCheck {
-    if list.tracks.iter().any(|t| t.uri == uri) {
+fn check_add(list: &PlaylistPage, track: &Track) -> AddCheck {
+    if list
+        .tracks
+        .iter()
+        .any(|t| local_files::same_track_uri(&t.uri, track))
+    {
         AddCheck::Duplicate
     } else if list.total_tracks > list.tracks.len() as u64 {
         AddCheck::Incomplete
@@ -149,10 +153,32 @@ fn duplicate_check_does_not_assume_an_incomplete_playlist_is_safe() {
         total_tracks: 2,
         ..Default::default()
     };
-    assert_eq!(check_add(&list, "a"), AddCheck::Duplicate);
-    assert_eq!(check_add(&list, "b"), AddCheck::Incomplete);
+    let track = |uri: &str| Track { uri: uri.into(), ..Default::default() };
+    assert_eq!(check_add(&list, &track("a")), AddCheck::Duplicate);
+    assert_eq!(check_add(&list, &track("b")), AddCheck::Incomplete);
     list.total_tracks = 1;
-    assert_eq!(check_add(&list, "b"), AddCheck::Ready);
+    assert_eq!(check_add(&list, &track("b")), AddCheck::Ready);
+
+    let local_list = PlaylistPage {
+        tracks: vec![Track {
+            uri: "spotify:local:Daft+Punk:RAM:Instant+Crush:337".into(),
+            ..Default::default()
+        }],
+        total_tracks: 1,
+        ..Default::default()
+    };
+    let mystify_local = Track {
+        uri: "spotify:local:Daft%20Punk:RAM:Instant%20Crush:337400".into(),
+        title: "Instant Crush".into(),
+        artist_names: "Daft Punk".into(),
+        album: Some(AlbumRef {
+            uri: String::new(),
+            name: "RAM".into(),
+        }),
+        duration_ms: 337_400,
+        ..Default::default()
+    };
+    assert_eq!(check_add(&local_list, &mystify_local), AddCheck::Duplicate);
 }
 
 pub struct PickState {
@@ -184,7 +210,7 @@ pub enum Submenu {
     Sleep,
     Snooze,
     Artists(Vec<ArtistRef>),
-    Pick(PickState),
+    Pick(Box<PickState>),
 }
 
 #[derive(Clone)]
@@ -595,7 +621,7 @@ impl Desk {
                     SubKind::Sleep => Submenu::Sleep,
                     SubKind::Snooze => Submenu::Snooze,
                     SubKind::Artists(a) => Submenu::Artists(a),
-                    SubKind::Pick(t) => Submenu::Pick(PickState::new(*t)),
+                    SubKind::Pick(t) => Submenu::Pick(Box::new(PickState::new(*t))),
                 };
                 let size = self.submenu_size(ctx, &sub);
                 self.v.submenu_pos = Self::submenu_pos(ctx, anchor, size);

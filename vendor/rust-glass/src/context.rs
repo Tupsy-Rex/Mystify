@@ -251,12 +251,19 @@ impl std::fmt::Debug for Waker {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stream {
+    Nv12,
+    Bgra,
+}
+
 pub(crate) struct ImageUpload {
     pub id: ImageId,
     pub w: u32,
     pub h: u32,
     pub rgba: Vec<u8>,
-    pub nv12: Option<std::sync::Arc<Vec<u8>>>,
+    /// Streamed pixels, in the layout `stream` says.
+    pub data: Option<(Stream, std::sync::Arc<Vec<u8>>)>,
 }
 
 /// The state of one window. Every widget reads and writes it.
@@ -1569,7 +1576,7 @@ impl Context {
     pub fn add_image(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> ImageId {
         let id = ImageId(self.next_image);
         self.next_image += 1;
-        self.uploads.push(ImageUpload { id, w: width, h: height, rgba, nv12: None });
+        self.uploads.push(ImageUpload { id, w: width, h: height, rgba, data: None });
         id
     }
 
@@ -1585,7 +1592,25 @@ impl Context {
             self.next_image += 1;
             ImageId(self.next_image - 1)
         });
-        self.uploads.push(ImageUpload { id, w: pitch, h: rows + rows/2, rgba: Vec::new(), nv12: Some(data) });
+        self.uploads.push(ImageUpload { id, w: pitch, h: rows + rows/2, rgba: Vec::new(), data: Some((Stream::Nv12, data)) });
+        Some(id)
+    }
+
+    /// Streams a picture in BGRA order, 8 bits per channel, without creating
+    /// mipmaps. For content that changes all the time and is drawn at about its
+    /// own size. Reuse an ID allocated by this method. Draw it with
+    /// [`Painter::image`](crate::Painter::image).
+    pub fn upload_bgra(&mut self, reuse: Option<ImageId>, width: u32, height: u32,
+                       data: std::sync::Arc<Vec<u8>>) -> Option<ImageId> {
+        if self.paint.software || width == 0 || height == 0 || width > 8192 || height > 8192 ||
+            data.len() != width as usize * height as usize * 4 {
+            return None;
+        }
+        let id = reuse.unwrap_or_else(|| {
+            self.next_image += 1;
+            ImageId(self.next_image - 1)
+        });
+        self.uploads.push(ImageUpload { id, w: width, h: height, rgba: Vec::new(), data: Some((Stream::Bgra, data)) });
         Some(id)
     }
 

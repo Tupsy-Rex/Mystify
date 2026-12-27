@@ -1,6 +1,6 @@
 //! Local playback controls and automatic theme selection.
 use super::*;
-use mystify_player::ShuffleMode;
+use mystify_player::{ShuffleMode, UpcomingItem, UpcomingSource};
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -21,7 +21,6 @@ pub struct View {
     pub sleep_end: Option<u64>,
     theme_checked: Option<Instant>,
     automatic: Option<String>,
-    sessions_open: bool,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -81,19 +80,23 @@ fn now() -> u64 {
     session::now_ms() / 1000
 }
 
-impl Preferences {
-    pub fn configure_sessions(&self, player: &Player, user: &str, disabled: bool) {
-        if cfg!(any(test, feature = "lab")) {
-            return;
+fn upcoming_group_count(upcoming: &[UpcomingItem]) -> u8 {
+    let mut user = false;
+    let mut context = false;
+    let mut autoplay = false;
+    for item in upcoming {
+        match item.source {
+            UpcomingSource::UserQueue(_) => user = true,
+            UpcomingSource::Context(_) => context = true,
+            UpcomingSource::Autoplay(_) => autoplay = true,
         }
-        let path = (!disabled && !user.is_empty()).then(|| {
-            user_data::data_dir().join(format!("sessions-{}.json", listening::account_key(user)))
-        });
-        player.send(PlayerCommand::SetSessionFile(path));
     }
+    user as u8 + context as u8 + autoplay as u8
+}
 
-    pub fn configure_player(&mut self, player: &Player, user: &str, disabled: bool) {
-        self.configure_sessions(player, user, disabled);
+impl Preferences {
+    pub fn configure_player(&mut self, player: &Player, _user: &str, _disabled: bool) {
+        player.send(PlayerCommand::SetSessionFile(None));
         self.send_snoozes(player);
         player.send(PlayerCommand::SetShuffleMode(self.mode));
         player.send(PlayerCommand::SetSmartCrossfade(!self.always_crossfade));
@@ -446,133 +449,50 @@ impl Desk {
             return;
         }
         let local = self.local.clone();
-        let a = row(ui, 34.);
-        let w = a.width();
-        let label = format!(
-            "{} {} · {}",
-            format_count(local.queued_count as u64),
-            tr("queued"),
-            format_ms(local.queued_duration_ms)
-        );
-        let has_upcoming = !local.upcoming.is_empty();
-        let clear_w = if has_upcoming {
-            (ui.ctx.measure(tr("Clear all"), 13., Weight::Semibold).x + 24.).clamp(78., 110.)
-        } else {
-            0.
-        };
-        let undo_w = if local.can_undo { 68. } else { 0. };
-        let buttons_w = clear_w + undo_w + if has_upcoming && local.can_undo { 6. } else { 0. };
-        text(
-            ui,
-            sub(a, 6., 0., (w - buttons_w - 10.).max(10.), 34.),
-            &label,
-            13.,
-            Weight::Semibold,
-            muted_color(),
-        );
-        let mut bx = w;
-        if has_upcoming {
-            bx -= clear_w;
-            if pill(
-                ui,
-                "clear-all-queue",
-                sub(a, bx, 1., clear_w, 32.),
-                tr("Clear all"),
-                None,
-                false,
-            ) {
-                self.player.send(PlayerCommand::ClearUpcoming);
-            }
-            bx -= 6.;
-        }
-        if local.can_undo {
-            bx -= undo_w;
-            if pill(
-                ui,
-                "undo-playback",
-                sub(a, bx, 1., undo_w, 32.),
-                tr("Undo"),
-                None,
-                false,
-            ) {
-                self.undo_playback(ui.ctx);
-            }
-        }
-        let a = row(ui, 36.);
-        let half = (a.width() - 6.) * 0.5;
-        if pill(
-            ui,
-            "jump-song",
-            sub(a, 0., 2., half, 32.),
-            tr("Find song"),
-            None,
-            false,
-        ) {
-            self.jump_to_playing(ui.ctx);
-        }
-        if pill(
-            ui,
-            "history",
-            sub(a, half + 6., 2., half, 32.),
-            tr("History"),
-            None,
-            false,
-        ) {
-            self.go(Route::Listening);
-        }
-        if self.extra.no_local_history || local.sessions.is_empty() {
+        let flat = css::spotify();
+        let pad_l = if flat { 7.2 } else { 4. };
+        let pad_r = if flat { 7.2 } else { 8. };
+        let multi_group = upcoming_group_count(&local.upcoming) >= 2;
+        let show_find = self.audio.now_playing.is_some();
+        if local.queued_count == 0 && !multi_group && !show_find && !local.can_undo {
             return;
         }
-        let a = row(ui, 36.);
-        let open = self.v.everyday.sessions_open;
-        if pill(
-            ui,
-            "sessions",
-            a,
-            tr("Resume a session"),
-            Some(if open {
-                Icon::ChevronUp
-            } else {
-                Icon::ChevronDown
-            }),
-            open,
-        ) {
-            self.v.everyday.sessions_open ^= true;
+
+        let a = row(ui, 30.);
+        let btn = 28.;
+        let gap = 4.;
+        let y = (a.height() - btn) * 0.5;
+        let mut bx = a.width() - pad_r;
+        let mut slot = || {
+            bx -= btn;
+            let r = sub(a, bx, y, btn, btn);
+            bx -= gap;
+            r
+        };
+        if multi_group && icon(ui, "clear-all-queue", slot(), Icon::Trash, tr("Clear all"), false) {
+            self.player.send(PlayerCommand::ClearUpcoming);
         }
-        if open {
-            for (index, session) in local.sessions.iter().enumerate() {
-                let a = row(ui, 54.);
-                let (r, h) = hit(ui, ("session", index), a, &session.track.title);
-                ui.painter().fill(a, 8., Color::white(0.08 * h));
-                self.cover(
-                    ui,
-                    sub(a, 4., 7., 40., 40.),
-                    &session.track.art,
-                    false,
-                    Icon::Music,
-                );
-                let w = (a.width() - 56.).max(8.);
-                text(
-                    ui,
-                    sub(a, 52., 6., w, 22.),
-                    &session.track.title,
-                    14.,
-                    Weight::Semibold,
-                    text_color(),
-                );
-                let subtitle = format!("{} · {}", format_ms(session.position_ms), session.label);
-                text(
-                    ui,
-                    sub(a, 52., 27., w, 20.),
-                    &subtitle,
-                    12.,
-                    Weight::Regular,
-                    muted_color(),
-                );
-                if r.clicked() {
-                    self.local_action(ui.ctx, PlayerCommand::ResumeSession(index));
-                }
-            }
+        if show_find && icon(ui, "jump-song", slot(), Icon::Search, tr("Find song"), false) {
+            self.jump_to_playing(ui.ctx);
+        }
+        if local.can_undo && icon(ui, "undo-playback", slot(), Icon::Undo, tr("Undo"), false) {
+            self.undo_playback(ui.ctx);
+        }
+        if local.queued_count > 0 {
+            let label = format!(
+                "{} {} · {}",
+                format_count(local.queued_count as u64),
+                tr("queued"),
+                format_ms(local.queued_duration_ms)
+            );
+            text(
+                ui,
+                sub(a, pad_l, 0., (bx - pad_l - 4.).max(10.), a.height()),
+                &label,
+                12.5,
+                Weight::Semibold,
+                muted_color(),
+            );
         }
     }
 }
@@ -601,5 +521,35 @@ mod tests {
         assert!(!prefs.everyday.allow_fallback);
         assert!(prefs.everyday.theme.current().is_none());
         assert!(!prefs.no_local_history);
+    }
+    #[test]
+    fn upcoming_group_count_distinguishes_sources() {
+        let item = |source| UpcomingItem {
+            source,
+            track: Track::default(),
+        };
+        assert_eq!(upcoming_group_count(&[]), 0);
+        assert_eq!(
+            upcoming_group_count(&[
+                item(UpcomingSource::Context(0)),
+                item(UpcomingSource::Context(1)),
+            ]),
+            1
+        );
+        assert_eq!(
+            upcoming_group_count(&[
+                item(UpcomingSource::UserQueue(0)),
+                item(UpcomingSource::Context(0)),
+            ]),
+            2
+        );
+        assert_eq!(
+            upcoming_group_count(&[
+                item(UpcomingSource::UserQueue(0)),
+                item(UpcomingSource::Context(0)),
+                item(UpcomingSource::Autoplay(0)),
+            ]),
+            3
+        );
     }
 }

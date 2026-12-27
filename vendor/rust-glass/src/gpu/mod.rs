@@ -1220,27 +1220,31 @@ impl Renderer {
     }
 
     pub(crate) fn upload_image(&mut self, u: crate::context::ImageUpload) {
-        let Some(data) = u.nv12 else {
+        let Some((stream, data)) = u.data else {
             let id = self.add_image(u.w, u.h, &u.rgba);
             debug_assert_eq!(id, u.id);
             return;
         };
         let (w,h) = (u.w,u.h);
+        let (format, bpp) = match stream {
+            crate::context::Stream::Nv12 => (wgpu::TextureFormat::R8Unorm, 1),
+            crate::context::Stream::Bgra => (wgpu::TextureFormat::Bgra8Unorm, 4),
+        };
         let id = u.id.0;
         if id == self.next_image { self.next_image += 1; }
         if !self.images.get(&id).is_some_and(|(t,_)| t.width() == w && t.height() == h) {
             let t = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("NV12 video"),
+                label: Some("stream"),
                 size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R8Unorm,
+                format,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
             let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("video"),
+                label: Some("stream"),
                 layout: &self.image_layout,
                 entries: &[wgpu::BindGroupEntry {
                     binding: 0,
@@ -1249,7 +1253,7 @@ impl Renderer {
             });
             self.images.insert(id, (t, group));
         }
-        self.write_texture(&self.images[&id].0, 0, 0, 0, w, h, 1, &data);
+        self.write_texture(&self.images[&id].0, 0, 0, 0, w, h, bpp, &data);
         // Pixel content changed under the same ID, including behind the glass.
         self.damage.valid = false;
     }

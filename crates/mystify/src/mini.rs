@@ -246,6 +246,8 @@ impl MiniWindow {
 
 #[derive(Clone)]
 pub struct Snapshot {
+    /// The desktop is painted behind the player already.
+    pub desktop: bool,
     pub track_key: String,
     pub title: String,
     pub artist: String,
@@ -654,7 +656,7 @@ pub fn draw(
     let l=layout(compact);
     // The regular Mystify palette, custom CSS and device-local Glass
     // settings now feed the mini player exactly as they do the main shell.
-    background_bleed(ctx,glow,0x8056fa,64.);
+    if !snapshot.desktop {background_bleed(ctx,glow,0x8056fa,64.);}
     let cover=l.shape==MiniShape::Cover;
     let art=artwork_bounds(l);
     let radius=artwork_radius(art);
@@ -855,6 +857,7 @@ impl Desk {
                 panel
             };
         let snap=Snapshot {
+            desktop:self.desktop_background(ctx,false),
             track_key:song.as_ref().map(|t|format!("{}:{}",t.uri,self.audio.playback_generation)).unwrap_or_default(),
             title:song.as_ref().map(|t|t.title.clone()).unwrap_or_else(||tr("Nothing playing").into()),
             artist:song.as_ref().map(|t|t.artist_names.clone()).unwrap_or_default(),
@@ -1118,6 +1121,7 @@ mod tests {
             }}
             let cover=host.ctx.add_image(256,256,pixels);
             let mut app=Demo{glow,cover,actions:Vec::new(),snapshot:Snapshot {
+                desktop:false,
                 track_key:"synthetic:local:1".into(),
                 title:"Night Drive — Extended Mix".into(),artist:"Synthetic local fixture".into(),
                 playing:true,loading:false,has_track:true,can_toggle:true,can_previous:true,can_next:true,
@@ -1277,6 +1281,7 @@ mod tests {
 [00:20]A new day slowly starts";
             let page=Arc::new(Page::Lyrics(lyrics::parse_lrc(true,lines).unwrap()));
             let mut app=Demo{glow,actions:Vec::new(),snapshot:Snapshot{
+                desktop:false,
                 track_key:"synthetic:lyrics:1".into(),title:"Night Drive".into(),artist:"Original synthetic fixture".into(),
                 playing:true,loading:false,has_track:true,can_toggle:true,can_previous:true,can_next:true,
                 can_seek:true,can_volume:true,position_ms:1000,duration_ms:24000,volume:0.68,

@@ -283,7 +283,7 @@ impl Desk {
         Some((ImageSet { sources: vec![source] }, theme.dim))
     }
     pub fn has_background(&self) -> bool {
-        self.background_picture().is_some()
+        self.extra.desktop.on || self.background_picture().is_some()
     }
     pub fn install_theme(&mut self, ctx: &mut Context, path: &std::path::Path) {
         match self.themes.add(path, &folder()) {

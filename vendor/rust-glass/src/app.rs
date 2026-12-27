@@ -102,6 +102,10 @@ pub trait App {
     fn zoom(&self) -> f32 { 1.0 }
     /// Opt in to servicing background work without drawing a minimized window.
     fn minimized_interval(&self) -> Option<Duration> { None }
+    /// The interface shows what is behind the window, so frames must not wait in a queue
+    /// while it moves. During a drag Windows runs a loop of its own that leaves no room for
+    /// scheduled frames; then a [`Waker`] draws at once.
+    fn follows_window(&self) -> bool { false }
     /// Service non-visual work at the interval requested above.
     fn minimized_update(&mut self) {}
     /// Retain the host window when native integration needs a live window handle.
@@ -260,6 +264,8 @@ struct Live {
     raster: Option<crate::raster::Raster>,
     /// Radius of the window corners in points, 0 for a surface without alpha.
     corner: f32,
+    /// Whether a new frame can replace the one that waits for the display.
+    mailbox: bool,
     cursor: Cursor,
     cursor_hidden: bool,
     access: accesskit_winit::Adapter,
@@ -280,6 +286,10 @@ struct Parked {
     gpu: Gpu,
     config: wgpu::SurfaceConfiguration,
     renderer: Option<Renderer>,
+}
+
+fn present_mode(vsync: bool) -> wgpu::PresentMode {
+    if vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync }
 }
 
 fn round_corners(window: &Window, caps: &wgpu::SurfaceCapabilities, config: &mut wgpu::SurfaceConfiguration, radius: f32) -> f32 {
@@ -321,26 +331,38 @@ fn a_press_does_not_outlive_its_window() {
 
 /// A window shows the same frame at most this long, should the system have lost it unnoticed.
 const SHOWN_FOR: Duration = Duration::from_secs(5);
-/// Shortest time between frames that the GPU surface does not pace.
+/// Frames that may wait for the display.
+const FRAME_QUEUE: u32 = 2;
+/// Shortest time between frames that nothing paces, neither the GPU surface nor a known display.
 const UNPACED_INTERVAL: Duration = Duration::from_micros(16666);
 
 /// Minimum time between frames. A frame that never reached the GPU surface
-/// (software rendering, or a surface with nothing to present to) returns at
-/// once, so an uncapped frame rate would spin the event loop. Explicit limits
+/// (software rendering, a frame like the last one, or a surface with nothing
+/// to present to) returns at once, so an uncapped frame rate would spin the
+/// event loop. It waits for one `refresh` of the display, so that motion which
+/// goes on after a frame was left out keeps the full rate. Explicit limits
 /// (60/90 fps or Energy saver) are honored even when the surface is unpaced.
-fn frame_interval(limit: Option<Duration>, paced: bool) -> Option<Duration> {
-    if paced { limit } else { limit.or(Some(UNPACED_INTERVAL)) }
+fn frame_interval(limit: Option<Duration>, paced: bool, refresh: Option<Duration>) -> Option<Duration> {
+    if paced { limit } else { limit.or(refresh).or(Some(UNPACED_INTERVAL)) }
+}
+
+/// Time between two refreshes of the display that `window` is on.
+fn refresh_interval(window: &Window) -> Option<Duration> {
+    let millihertz = window.current_monitor()?.refresh_rate_millihertz()?;
+    (millihertz >= 1000).then(|| Duration::from_secs_f64(1000.0 / f64::from(millihertz)))
 }
 
 #[test]
 fn frames_the_surface_does_not_pace_are_limited() {
     let eco = Duration::from_micros(33333);
     let fps90 = Duration::from_micros(11111);
-    assert_eq!(frame_interval(None, true), None);
-    assert_eq!(frame_interval(Some(eco), true), Some(eco));
-    assert_eq!(frame_interval(None, false), Some(UNPACED_INTERVAL));
-    assert_eq!(frame_interval(Some(eco), false), Some(eco));
-    assert_eq!(frame_interval(Some(fps90), false), Some(fps90));
+    let hz144 = Some(Duration::from_micros(6944));
+    assert_eq!(frame_interval(None, true, hz144), None);
+    assert_eq!(frame_interval(Some(eco), true, hz144), Some(eco));
+    assert_eq!(frame_interval(None, false, hz144), hz144, "a frame that was left out does not slow the next one");
+    assert_eq!(frame_interval(None, false, None), Some(UNPACED_INTERVAL));
+    assert_eq!(frame_interval(Some(eco), false, hz144), Some(eco));
+    assert_eq!(frame_interval(Some(fps90), false, None), Some(fps90));
 }
 
 /// Pixels per point of a window of `size` pixels, with the zoom of the app as far as it leaves
@@ -360,6 +382,93 @@ fn zoom_leaves_room_for_the_smallest_window() {
     assert_eq!(ppp(608, 432, 1.0, 1.0), 0.8, "a tiled window can be smaller than allowed");
     assert_eq!(ppp(100, 100, 1.0, 1.0), 0.5, "but it stays readable");
     assert_eq!(ppp(400, 300, 1.0, 0.5), 0.5);
+}
+
+fn numpad_digit(physical: PhysicalKey) -> Option<char> {
+    match physical {
+        PhysicalKey::Code(KeyCode::Numpad0) => Some('0'),
+        PhysicalKey::Code(KeyCode::Numpad1) => Some('1'),
+        PhysicalKey::Code(KeyCode::Numpad2) => Some('2'),
+        PhysicalKey::Code(KeyCode::Numpad3) => Some('3'),
+        PhysicalKey::Code(KeyCode::Numpad4) => Some('4'),
+        PhysicalKey::Code(KeyCode::Numpad5) => Some('5'),
+        PhysicalKey::Code(KeyCode::Numpad6) => Some('6'),
+        PhysicalKey::Code(KeyCode::Numpad7) => Some('7'),
+        PhysicalKey::Code(KeyCode::Numpad8) => Some('8'),
+        PhysicalKey::Code(KeyCode::Numpad9) => Some('9'),
+        _ => None,
+    }
+}
+
+/// Decodes Windows Alt+Numpad codes: leading `0` uses ANSI CP1252, otherwise OEM CP850.
+fn decode_alt_code(digits: &str) -> Option<char> {
+    const CP1252_80_9F: [char; 32] = [
+        '\u{20AC}', '\0', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+        '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\0', '\u{017D}', '\0',
+        '\0', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+        '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\0', '\u{017E}', '\u{0178}',
+    ];
+    const CP850_80_FF: [char; 128] = [
+        '\u{00C7}', '\u{00FC}', '\u{00E9}', '\u{00E2}', '\u{00E4}', '\u{00E0}', '\u{00E5}', '\u{00E7}',
+        '\u{00EA}', '\u{00EB}', '\u{00E8}', '\u{00EF}', '\u{00EE}', '\u{00EC}', '\u{00C4}', '\u{00C5}',
+        '\u{00C9}', '\u{00E6}', '\u{00C6}', '\u{00F4}', '\u{00F6}', '\u{00F2}', '\u{00FB}', '\u{00F9}',
+        '\u{00FF}', '\u{00D6}', '\u{00DC}', '\u{00F8}', '\u{00A3}', '\u{00D8}', '\u{00D7}', '\u{0192}',
+        '\u{00E1}', '\u{00ED}', '\u{00F3}', '\u{00FA}', '\u{00F1}', '\u{00D1}', '\u{00AA}', '\u{00BA}',
+        '\u{00BF}', '\u{00AE}', '\u{00AC}', '\u{00BD}', '\u{00BC}', '\u{00A1}', '\u{00AB}', '\u{00BB}',
+        '\u{2591}', '\u{2592}', '\u{2593}', '\u{2502}', '\u{2524}', '\u{00C1}', '\u{00C2}', '\u{00C0}',
+        '\u{00A9}', '\u{2563}', '\u{2551}', '\u{2557}', '\u{255D}', '\u{00A2}', '\u{00A5}', '\u{2510}',
+        '\u{2514}', '\u{2534}', '\u{252C}', '\u{251C}', '\u{2500}', '\u{253C}', '\u{00E3}', '\u{00C3}',
+        '\u{255A}', '\u{2554}', '\u{2569}', '\u{2566}', '\u{2560}', '\u{2550}', '\u{256C}', '\u{00A4}',
+        '\u{00F0}', '\u{00D0}', '\u{00CA}', '\u{00CB}', '\u{00C8}', '\u{0131}', '\u{00CD}', '\u{00CE}',
+        '\u{00CF}', '\u{2518}', '\u{250C}', '\u{2588}', '\u{2584}', '\u{00A6}', '\u{00CC}', '\u{2580}',
+        '\u{00D3}', '\u{00DF}', '\u{00D4}', '\u{00D2}', '\u{00F5}', '\u{00D5}', '\u{00B5}', '\u{00FE}',
+        '\u{00DE}', '\u{00DA}', '\u{00DB}', '\u{00D9}', '\u{00FD}', '\u{00DD}', '\u{00AF}', '\u{00B4}',
+        '\u{00AD}', '\u{00B1}', '\u{2017}', '\u{00BE}', '\u{00B6}', '\u{00A7}', '\u{00F7}', '\u{00B8}',
+        '\u{00B0}', '\u{00A8}', '\u{00B7}', '\u{00B9}', '\u{00B3}', '\u{00B2}', '\u{25A0}', '\u{00A0}',
+    ];
+    let n: u32 = digits.parse().ok()?;
+    if digits.is_empty() || n == 0 {
+        return None;
+    }
+    if digits.starts_with('0') {
+        match n {
+            32..=126 | 160..=255 => char::from_u32(n),
+            128..=159 => {
+                let c = CP1252_80_9F[(n - 128) as usize];
+                (c != '\0').then_some(c)
+            }
+            n if n > 255 => char::from_u32(n).filter(|c| !c.is_control()),
+            _ => None,
+        }
+    } else {
+        match n {
+            32..=126 => char::from_u32(n),
+            128..=255 => Some(CP850_80_FF[(n - 128) as usize]),
+            n if n > 255 => char::from_u32(n).filter(|c| !c.is_control()),
+            _ => None,
+        }
+    }
+}
+
+#[test]
+fn decodes_windows_alt_codes() {
+    assert_eq!(decode_alt_code("164"), Some('ñ'));
+    assert_eq!(decode_alt_code("165"), Some('Ñ'));
+    assert_eq!(decode_alt_code("160"), Some('á'));
+    assert_eq!(decode_alt_code("130"), Some('é'));
+    assert_eq!(decode_alt_code("161"), Some('í'));
+    assert_eq!(decode_alt_code("162"), Some('ó'));
+    assert_eq!(decode_alt_code("163"), Some('ú'));
+    assert_eq!(decode_alt_code("168"), Some('¿'));
+    assert_eq!(decode_alt_code("173"), Some('¡'));
+    assert_eq!(decode_alt_code("64"), Some('@'));
+    assert_eq!(decode_alt_code("0241"), Some('ñ'));
+    assert_eq!(decode_alt_code("0209"), Some('Ñ'));
+    assert_eq!(decode_alt_code("0128"), Some('€'));
+    assert_eq!(decode_alt_code(""), None);
+    assert_eq!(decode_alt_code("0"), None);
+    assert_eq!(numpad_digit(PhysicalKey::Code(KeyCode::Numpad1)), Some('1'));
+    assert_eq!(numpad_digit(PhysicalKey::Code(KeyCode::Digit1)), None);
 }
 
 struct Host<A: App> {
@@ -387,6 +496,8 @@ struct Host<A: App> {
     /// The last frame reached the GPU surface, whose present mode paces the next.
     paced: bool,
     error: Option<String>,
+    /// Digits typed while holding Alt on Windows (e.g. Alt+164 -> `ñ`).
+    alt_code: String,
     /// When the app asked for a frame with `request_repaint_after`.
     wake_at: Option<Instant>,
     peaks: Peaks,
@@ -427,6 +538,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         was_animating: false,
         paced: false,
         error: None,
+        alt_code: String::new(),
         wake_at: None,
         peaks: Peaks::default(),
         trace: Trace::open(),
@@ -551,9 +663,10 @@ impl<A: App> Host<A> {
             .ok_or("the surface is not supported by the adapter")?;
         config.format = format;
         let cpu = cfg!(windows) && self.ctx.paint.software;
-        config.present_mode =
-            if o.vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
-        config.desired_maximum_frame_latency = 1;
+        config.present_mode = present_mode(o.vsync);
+        // With one frame, the processor and the graphics card take turns, and both have to be done
+        // within a single refresh. That is 8 ms at 120 Hz, and a miss halves the rate.
+        config.desired_maximum_frame_latency = FRAME_QUEUE;
         let corner = round_corners(&window, &caps, &mut config, self.app.corner_radius());
         if !cpu { surface.configure(&gpu.device, &config); }
         let renderer = (!cpu).then(|| Renderer::new(&gpu, format));
@@ -563,7 +676,8 @@ impl<A: App> Host<A> {
         let settled_scale = window.scale_factor().max(0.25);
         let settled_monitor = monitor_key(&window);
         let settled_size = window.inner_size();
-        Ok(Live { window, gpu, surface, config, renderer, raster, corner, cursor: Cursor::Default, cursor_hidden: false, access, ime: None, settled_scale, settled_monitor, settled_size, pending_monitor: None })
+        let mailbox = caps.present_modes.contains(&wgpu::PresentMode::Mailbox);
+        Ok(Live { window, gpu, surface, config, renderer, raster, corner, mailbox, cursor: Cursor::Default, cursor_hidden: false, access, ime: None, settled_scale, settled_monitor, settled_size, pending_monitor: None })
     }
 
     fn hide(&mut self, el: &ActiveEventLoop) {
@@ -607,7 +721,8 @@ impl<A: App> Host<A> {
                 let settled_scale = window.scale_factor().max(0.25);
                 let settled_monitor = monitor_key(&window);
                 let settled_size = window.inner_size();
-                self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, corner, cursor: Cursor::Default, cursor_hidden: false, access, ime: None, settled_scale, settled_monitor, settled_size, pending_monitor: None });
+                let mailbox = surface.get_capabilities(&gpu.adapter).present_modes.contains(&wgpu::PresentMode::Mailbox);
+                self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, corner, mailbox, cursor: Cursor::Default, cursor_hidden: false, access, ime: None, settled_scale, settled_monitor, settled_size, pending_monitor: None });
             }
             Err(e) => {
                 log::error!("the window stays hidden: {e}");
@@ -622,7 +737,16 @@ impl<A: App> Host<A> {
         if width == 0 || height == 0 {
             return;
         }
-        if (width, height) != (live.config.width, live.config.height) {
+        // A window that waits for the display with every step of a move lags behind the pointer.
+        // A new frame takes the place of the one that waits instead.
+        let (mode, queue) = if self.app.follows_window() && live.mailbox {
+            (wgpu::PresentMode::Mailbox, FRAME_QUEUE + 1)
+        } else {
+            (present_mode(self.options.vsync), FRAME_QUEUE)
+        };
+        if (width, height) != (live.config.width, live.config.height) || live.config.present_mode != mode {
+            live.config.present_mode = mode;
+            live.config.desired_maximum_frame_latency = queue;
             live.config.width = width;
             live.config.height = height;
             self.present = true;
@@ -745,7 +869,7 @@ impl<A: App> Host<A> {
             self.info.gpu = renderer.frame_stats;
             live.window.pre_present_notify();
             live.gpu.queue.present(frame);
-            self.paced = true;
+            self.paced = live.config.present_mode != wgpu::PresentMode::Mailbox;
             self.present = false;
             self.shown = now;
         } else {
@@ -947,6 +1071,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             HostEvent::Wake => {
                 self.redraw = true;
                 self.app.woken(&mut self.ctx);
+                // Steps of the move itself draw their own frames.
+                if self.app.follows_window() && pointer_drag_active() && self.last.elapsed() > UNPACED_INTERVAL {
+                    self.frame();
+                }
                 self.run_commands(el);
                 return;
             }
@@ -1075,6 +1203,16 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             }
             WindowEvent::ModifiersChanged(m) => {
                 let s = m.state();
+                if cfg!(target_os = "windows") {
+                    if s.control_key() || s.super_key() {
+                        self.alt_code.clear();
+                    } else if !s.alt_key() && !self.alt_code.is_empty() {
+                        let digits = std::mem::take(&mut self.alt_code);
+                        if let Some(ch) = decode_alt_code(&digits) {
+                            self.events.push(Event::Text(ch.to_string()));
+                        }
+                    }
+                }
                 self.events.push(Event::Modifiers(Modifiers {
                     shift: s.shift_key(),
                     ctrl: s.control_key(),
@@ -1089,6 +1227,16 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     Event::Modifiers(m) => Some(*m),
                     _ => None,
                 }).unwrap_or(self.ctx.input.modifiers);
+                if cfg!(target_os = "windows") && m.alt && !m.ctrl && !m.command {
+                    if let Some(d) = numpad_digit(event.physical_key) {
+                        if self.alt_code.len() < 8 {
+                            self.alt_code.push(d);
+                        }
+                        return;
+                    } else if !matches!(event.physical_key, PhysicalKey::Code(KeyCode::AltLeft | KeyCode::AltRight)) {
+                        self.alt_code.clear();
+                    }
+                }
                 if let Some(k) = self.key(&event.logical_key, event.physical_key) {
                     if k == Key::Char('v') && m.command {
                         if self.clipboard.is_none() {
@@ -1108,6 +1256,17 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     self.events.push(Event::Text(t.to_string()));
                 }
             }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
+                if cfg!(target_os = "windows")
+                    && matches!(event.physical_key, PhysicalKey::Code(KeyCode::AltLeft | KeyCode::AltRight))
+                    && !self.alt_code.is_empty()
+                {
+                    let digits = std::mem::take(&mut self.alt_code);
+                    if let Some(ch) = decode_alt_code(&digits) {
+                        self.events.push(Event::Text(ch.to_string()));
+                    }
+                }
+            }
             WindowEvent::Ime(Ime::Commit(t)) => {
                 self.events.push(Event::Preedit(String::new(), None));
                 self.events.push(Event::Text(t));
@@ -1115,11 +1274,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             WindowEvent::Ime(Ime::Preedit(t, c)) => self.events.push(Event::Preedit(t, c)),
             WindowEvent::Ime(Ime::Disabled) => self.events.push(Event::Preedit(String::new(), None)),
             WindowEvent::Focused(f) => {
-                if !f
-                    && let Some(live) = &mut self.live
-                {
-                    live.cursor_hidden = false;
-                    live.window.set_cursor_visible(true);
+                if !f {
+                    self.alt_code.clear();
+                    if let Some(live) = &mut self.live {
+                        live.cursor_hidden = false;
+                        live.window.set_cursor_visible(true);
+                    }
                 }
                 self.events.push(Event::Focus(f));
             }
@@ -1244,7 +1404,9 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             self.redraw = true;
         }
         if self.redraw {
-            if let Some(dt) = frame_interval(self.app.frame_limit(), self.paced) {
+            // The software renderer is too slow for more than its fixed rate.
+            let refresh = (!self.paced && live.renderer.is_some()).then(|| refresh_interval(&live.window)).flatten();
+            if let Some(dt) = frame_interval(self.app.frame_limit(), self.paced, refresh) {
                 let ready = self.last + dt;
                 if now < ready {
                     el.set_control_flow(ControlFlow::WaitUntil(ready));

@@ -105,6 +105,7 @@ sudo pacman -R mystify-linux-bin
 
 - **Updates:** the app can't update itself on Linux, and it doesn't tell you about new versions. Look at [Linux downloads](https://github.com/Tupsy-Rex/Mystify/releases/latest), then follow the **Update** step for your version above.
 - **Tested on:** KDE Plasma with Wayland. Other desktops should work, but they are not tested yet.
+- **Not tested on Linux yet:** playing on Google Cast, DLNA, and Sonos speakers.
 - **Problems on Linux:** report them [here](https://github.com/Tupsy-Rex/Mystify/issues), not to the Mystify project.
 
 The rest of this page is about Mystify itself. Most of it was written by the original project.
@@ -117,16 +118,30 @@ The rest of this page is about Mystify itself. Most of it was written by the ori
 
 Mystify puts your music, synced lyrics, queue, Friend Activity, and listening stats in one native window. Pin your library beside an album, unpin it to auto-hide on hover, resize the right panel to fit your workflow, or switch to the mini-player while you work. The interface renders directly on the GPU in Rust — with no Electron, no Chromium, and fast startup.
 
-## What's new in 0.6.11
+> [!CAUTION]
+> **Don't run commands from strangers.** Bots on GitHub post fake "installers" and "fixes" in issues and comments to spread malware. Get the Linux version only from [Linux downloads](https://github.com/Tupsy-Rex/Mystify/releases/latest) or with the steps on this page.
+
+## Support the original project
+
+> Mystify is free and open-source. If you enjoy using it and want to support ongoing development, you can leave a voluntary tip for Livasky, who makes Mystify, on Ko-fi. All features stay free for everyone.
+>
+> [![Support Mystify on Ko-fi](https://img.shields.io/badge/Support%20Mystify%20on-Ko--fi-ff5e5b?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/livasky)
+
+## What's new in 0.8.3
 
 | Highlight | How it works |
 | --- | --- |
-| **Resizable Fullscreen Cover & Lyrics** | Drag the divider between the cover and lyrics in fullscreen / expanded player mode to enlarge the cover and shrink lyrics (double-click to reset). When a track has no lyrics, the cover automatically centers and grows larger. |
-| **Detailed in-app What's New changelog** | The "Mystify updated" dialog now shows the full, structured release notes right inside the app. |
-| **Lower CPU, GPU, RAM & disk usage** | Linear-time audio limiter, paused background animations & lower idle repaint rates, tray VRAM eviction, bounded caches, and automatic cleanup of stale update files. |
-| **Reliable Windows startup (DX12 fix)** | Defaults DX12 shader compilation to FXC so an incompatible `dxcompiler.dll` from another app on `PATH` won't crash Mystify on launch. |
-| **Native Friend Activity with clickable links** | Open **Listening activity** from the bottom bar's `...` menu (or drag it onto any of the 3 player bar button slots!) to see what friends are playing in real time — click a friend's avatar/name, track title, artist, or playlist/album context independently. |
-| **Touchscreen support & clean Loud limiter** | Native touch scrolling, slider dragging, and long-press menus paired with a peak-aware Loud normalizer and smooth zero-latency limiter. |
+| **Lower RAM & smoother UPnP / Sonos casting** | Streams cached tracks directly from disk instead of buffering whole songs in RAM, shares the live cache limit, advances the queue automatically at track end, and retries speaker discovery after Wi-Fi hiccups. |
+| **Accurate & tightly synced lyrics** | Cross-checks multi-source community lyrics against Spotify's official lyrics (text, ending alignment, and automatic master-offset sync), rejects wrong-song/tribute/remix mismatches, and keeps static lyrics cleanly unsynced. |
+| **Cleaner Desktop Glass & tray idle memory** | Frees desktop capture buffers and offscreen cover VRAM when minimized or hidden to tray, and stops capture cleanly without UI stalls. |
+| **DLNA, UPnP & Sonos casting** | Cast directly to DLNA/UPnP renderers and Sonos speakers from **Devices** alongside Spotify Connect and Google Cast, with Sonos group & artwork support. |
+| **Desktop behind the glass (Windows)** | Turn on **Settings → Appearance → Desktop behind the glass** to make Mystify live frosted glass over whatever is behind the window in both layouts and the mini player. |
+| **Supporting vocals & multi-source lyrics** | Word-level synced backing vocals render cleanly beneath lead lines, powered by concurrent Spotify, LyricsPlus, BiniLyrics, and LRCLIB fetching. |
+| **Liquid Glass Recently played & Previous after restart** | Browse **Recently played** right inside the Liquid Glass queue (including other devices), and step back with **Previous** even after restarting Mystify. |
+| **Full Artist discography & Liked Songs by artist** | Artist pages now paginate complete **Albums**, **Singles & EPs**, **Compilations**, and **Features** shelves and show an expandable **Liked Songs** card for each artist. |
+| **Lyrics + Queue open together** | Keep synced **Lyrics** and **Queue** open side-by-side in both flat Mystify and Liquid Glass. |
+| **Faster startup, Startup display & stability fixes** | Instant cached Home & Library on Frame 1, remembered window position + **Startup display** selector, fixed shuffle queue re-adding, and rock-solid **Settings → Sound** layout when skipping tracks. |
+| **Local files in Spotify playlists & rich local playback** | Add PC local files to Spotify playlists, read track/disc tags, folder art, and embedded/sidecar lyrics, and tune the live cache limit slider (`128 MB` to `10 GB`). |
 
 See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the full changelog.
 
@@ -141,7 +156,7 @@ This fork is for Linux. For Windows, follow the [**install guide of the original
 | Choose **Liquid Glass** or the flat **Mystify** layout. Customize glass quality, zoom, custom wallpapers/backgrounds, and colors. | Tune the 6- or 12-band equalizer with a live frequency spectrum, set smart crossfade up to 12 seconds, and save volume & EQ per audio output. | Customize Home sections, try **Quick discover** clip previews, follow new releases from your artists, and revisit forgotten favorites. |
 | [Create and share a theme](docs/themes.md) | [Pick a shuffle style](#choose-a-shuffle-style) | [Explore history & recaps](#listening-history-and-privacy) |
 
-Open **Settings → Appearance → New theme** to customize colors, fonts, spacing, and corners with a live preview, or drop a shared theme file directly onto the window. Both layouts support custom backgrounds, and **Automatic themes** lets you schedule day/night presets or follow the light or dark setting of your desktop.
+Open **Settings → Appearance → New theme** to customize colors, fonts, spacing, and corners with a live preview, or drop a shared theme file directly onto the window. Both layouts support custom backgrounds, on Windows **Desktop behind the glass** turns the window into glass over your desktop, and **Automatic themes** lets you schedule day/night presets or follow the light or dark setting of your desktop.
 
 <p align="center">
   <img src="docs/images/spotify.webp" alt="Album view in the flat Mystify layout">
@@ -169,7 +184,6 @@ These controls work when playing on this computer and are supported in both layo
 | **Play one request** | Right-click a song and choose **Play once**. When it finishes, your previous song resumes where you left off. |
 | **Snooze a song** | Right-click it and choose **Snooze song** for 1, 7, or 30 days. Automatic playback skips it until you choose **Stop snoozing**. |
 | **Undo a mistake** | Press **Ctrl+Z** within 30 seconds of removing a song from a playlist or Liked Songs. |
-| **Resume an earlier session** | Press **Q** and choose **Resume a session** to restore any of up to five saved sessions (including position and queue). |
 | **Search & copy lyrics** | Press **L** to view synced lyrics, use **Find in lyrics**, click any synced line to seek, copy full lyrics with one click, or right-click a line to copy it. |
 
 Hover over **Next** to preview the upcoming track or over the progress bar to scrub with a timestamp preview. Click the track duration on the right to toggle remaining time, scroll over the player bar to adjust volume, and click song titles or album art in **Details** to jump straight to the album or single.
@@ -205,6 +219,7 @@ Press **Ctrl+H** to browse your **Timeline** or open **Listening stats** — vie
 - Play gapless albums, local music files, and offline downloads with loudness normalization and Lossless support (requires a compatible Spotify Premium account).
 - Follow word-by-word synced lyrics where available, with romanization support for Japanese, Korean, and Chinese lyrics, plus one-click full or single-line copy.
 - Select **This computer** in **Spotify Connect** to control Mystify from your phone or other devices.
+- Move playback to **Google Cast**, **DLNA / UPnP**, or **Sonos** speakers on the same network: open **Devices** and pick one. Mystify searches for them only while Devices is open. If it finds none, check that your firewall allows Mystify on your home network.
 - Open **Settings → System → About** anytime for full release notes. On Linux, get new versions from [Linux downloads](https://github.com/Tupsy-Rex/Mystify/releases/latest).
 
 <p align="center">
@@ -273,6 +288,25 @@ Or run directly with `cargo run --locked --release -p mystify`. If you run into 
 
 To make the downloads yourself, build with `--features vendored-tls`, then run `scripts/package-linux.sh` for the AppImage (needs `mksquashfs`) and `scripts/package-flatpak.sh` for the Flatpak (needs `flatpak`).
 
+### macOS (build from source)
+
+macOS builds are **experimental**. Version 0.6.11 was [tested on one Apple Silicon Mac](https://github.com/Angelydapeely56/Mystify/issues/41), where sign-in and local playback worked. Intel Macs are untested. You'll need [Rust](https://rustup.rs) (1.90+) and the Xcode command line tools:
+
+```bash
+xcode-select --install
+```
+
+Then clone, build, and run:
+
+```bash
+git clone https://github.com/Angelydapeely56/Mystify.git
+cd Mystify
+cargo build --locked --release -p mystify
+./target/release/Mystify
+```
+
+Releases don't include a macOS download, so the in-app updater can't update these builds. To update, run `git pull` and build again.
+
 ### Run tests
 
 Run the test suite from the repository root:
@@ -300,3 +334,4 @@ Mystify is an unofficial client and is not affiliated with, endorsed by, or spon
 Mystify is licensed under the [MIT License](LICENSE). Bundled resources with separate terms:
 - [PlayPlay resources](crates/mystify-core/src/playplay/data/NOTICE.md) (CC BY-NC-SA 4.0, non-commercial)
 - [Lyrics reading dictionaries](crates/mystify-core/src/readings/data/NOTICE.md)
+- [Google Cast sign-in](crates/mystify-core/src/cast/NOTICE.md) (MIT, adapted from Spotifast)

@@ -19,6 +19,32 @@ const GAP: f32 = 14.4;
 const TEXT: f32 = 14.4;
 const SMALL: f32 = 12.6;
 const PLAYED: usize = 50;
+/// How long the plays of the account stay as they are while they are shown.
+const PLAYED_FRESH: Duration = Duration::from_secs(60);
+
+/// As much of a song as a list of played ones knows.
+pub fn song(i: &RecentItem) -> Track {
+    Track {
+        uri: i.uri.clone(),
+        title: i.title.clone(),
+        artist_names: i.subtitle.clone(),
+        art: i.art.clone(),
+        color: i.color,
+        playable: true,
+        ..Default::default()
+    }
+}
+
+/// The songs played here and by the account elsewhere, the latest first and each of them once.
+/// The account only knows the day, so what was played here comes first on that day.
+pub fn merge_played(here: &[RecentItem], account: &[RecentItem]) -> Vec<RecentItem> {
+    let mut seen = HashSet::new();
+    let songs = account.iter().filter(|i| i.kind == EntityKind::Track);
+    let mut items: Vec<_> = here.iter().chain(songs).filter(|i| seen.insert(i.uri.as_str())).cloned().collect();
+    let day = |i: &RecentItem| i.added_at.get(..10).unwrap_or_default().to_string();
+    items.sort_by_cached_key(|i| std::cmp::Reverse(day(i)));
+    items
+}
 
 /// Contributors by name with all their roles, the most important first.
 fn credit_rows(c: &TrackCredits) -> Vec<CreditPerson> {
@@ -235,50 +261,52 @@ impl Desk {
             ui.space(12.)
         })
     }
-    /// What was played on this computer, or by the account as long as that is nothing.
-    fn played_view(&mut self, ui: &mut Ui) {
-        let mut items = self.extra.played.clone();
-        if items.is_empty() {
-            let key = Route::Recents(0);
-            self.ensure(&key);
-            if let Some(Page::Recent(r)) = self.pages.get(&key).map(AsRef::as_ref) {
-                items = r.items.iter().filter(|i| i.kind == EntityKind::Track).cloned().collect()
-            }
+    /// What was played on this computer and by the account on others.
+    pub fn played_view(&mut self, ui: &mut Ui) {
+        let key = Route::Recents(0);
+        if !self.loading.contains_key(&key) && self.v.played_asked.is_none_or(|at| at.elapsed() > PLAYED_FRESH) {
+            self.v.played_asked = Some(Instant::now());
+            self.reload(key.clone())
         }
-        let w = ui.available_width() - 2. * ROW_PAD;
+        let account = match self.pages.get(&key).map(AsRef::as_ref) {
+            Some(Page::Recent(r)) => r.items.as_slice(),
+            _ => &[],
+        };
+        let items = merge_played(&self.extra.played, account);
+        let flat = css::spotify();
+        let w = ui.available_width() - if flat { 2. * ROW_PAD } else { 0. };
         ScrollArea::new().id("played").content_width(w).fade(4., 12.).show(ui, |ui| {
-            ui.spacing = 0.;
-            if items.is_empty() {
+            ui.spacing = if flat { 0. } else { 2. };
+            if items.is_empty() && !flat {
+                ui.space(12.);
+                settings::setting_hint(ui, tr("What you play shows up here"))
+            } else if items.is_empty() {
                 side_title(ui, tr("Nothing played yet"), 42.);
                 let a = row(ui, 20.);
                 text(ui, sub(a, ROW_PAD, 0., a.width() - 2. * ROW_PAD, 20.), tr("What you play shows up here"), SMALL, Weight::Regular, MUTED)
             }
             for (n, i) in items.iter().enumerate() {
-                let b = row(ui, ROW);
+                let b = row(ui, if flat { ROW } else { 48. });
                 if !b.intersects(&ui.clip) {
                     continue;
                 }
                 let (r, h) = hit(ui, ("played", n), b, item_title(&i.uri, &i.title));
                 if i.uri.starts_with("spotify:track:") {
                     self.maybe_start_song_drag(ui.ctx, r.id, || {
-                        vec![Track {
-                            uri: i.uri.clone(),
-                            title: i.title.clone(),
-                            artist_names: i.subtitle.clone(),
-                            art: i.art.clone(),
-                            color: i.color,
-                            playable: true,
-                            ..Default::default()
-                        }]
+                        vec![song(i)]
                     });
                 }
                 let on = self.audio.now_playing.as_ref().is_some_and(|t| t.uri == i.uri);
-                self.side_row(ui, b, i, false, h, on);
+                if flat {
+                    self.side_row(ui, b, i, false, h, on)
+                } else {
+                    self.played_row(ui, b, i, h, on)
+                }
                 let c = Card { uri: i.uri.clone(), kind: i.kind, title: i.title.clone(), subtitle: i.subtitle.clone(), art: i.art.clone(), color: i.color, round: false, track: None };
                 let menu = self.card_target(&c);
                 self.v.right_targets.push((b, menu.clone()));
                 let dragging = ui.ctx.dragged::<library::DraggedSongs>().is_some();
-                if r.secondary_clicked || r.clicked() && !dragging && on_menu(ui, b) {
+                if r.secondary_clicked || flat && r.clicked() && !dragging && on_menu(ui, b) {
                     self.popup(ui.ctx, menu)
                 } else if r.clicked() && !dragging && on {
                     self.toggle()
@@ -291,6 +319,14 @@ impl Desk {
             }
             ui.space(12.)
         })
+    }
+    /// A played song in the Liquid Glass version, like the ones in its queue.
+    fn played_row(&mut self, ui: &mut Ui, b: Rect, i: &RecentItem, h: f32, on: bool) {
+        ui.painter().fill(b, 12., Color::white(0.085 * h));
+        self.cover(ui, sub(b, 4., 5., 38., 38.), &i.art, false, Icon::Music);
+        let w = b.width() - 62.;
+        text(ui, sub(b, 54., 4., w, 22.), item_title(&i.uri, &i.title), 14.5, Weight::Semibold, if on { accent_color() } else { WHITE });
+        text(ui, sub(b, 54., 25., w, 18.), &i18n::subtitle(&strip_html(&i.subtitle)), 13.5, Weight::Regular, MUTED)
     }
     /// Cover, title and artists of a song. The pointer brings its play and menu buttons.
     pub fn side_row(&mut self, ui: &mut Ui, b: Rect, i: &RecentItem, explicit: bool, h: f32, on: bool) {
@@ -580,5 +616,23 @@ mod tests {
         assert_eq!((slide_at(2.6, over), slide_at(3.1, over)), (over, over));
         assert!((slide_at(4.2, over) - 40.).abs() < 0.01);
         assert!(slide_at(5.19, over) < 1.);
+    }
+
+    #[test]
+    fn played_songs_of_the_account_join_the_ones_played_here() {
+        let item = |uri: &str, kind, at: &str| RecentItem { uri: uri.into(), kind, added_at: at.into(), ..recent_item_from_track(&Track::default()) };
+        let song = |uri, at| item(uri, EntityKind::Track, at);
+        let here = [song("b", "2026-12-26T19:00:00Z"), song("a", "2026-12-24T08:00:00Z")];
+        let account = [
+            song("phone", "2026-12-26"),
+            item("album", EntityKind::Album, "2026-12-26"),
+            song("b", "2026-12-26"),
+            song("car", "2026-12-25"),
+            song("a", "2026-12-24"),
+        ];
+        let uris = |items: Vec<RecentItem>| items.into_iter().map(|i| i.uri).collect::<Vec<_>>();
+        assert_eq!(uris(merge_played(&here, &account)), ["b", "phone", "car", "a"]);
+        assert_eq!(uris(merge_played(&here, &[])), ["b", "a"]);
+        assert_eq!(uris(merge_played(&[], &account)), ["phone", "b", "car", "a"]);
     }
 }

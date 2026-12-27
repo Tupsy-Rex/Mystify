@@ -5,6 +5,7 @@ pub mod actions;
 pub mod auth;
 pub mod cache;
 pub mod canvas;
+pub mod cast;
 pub mod catalog;
 pub mod client;
 pub mod dj;

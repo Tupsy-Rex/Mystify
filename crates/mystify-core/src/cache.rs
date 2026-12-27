@@ -4,6 +4,7 @@ use crate::error::SpotifyError;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 const DEFAULT_MAX_BYTES: u64 = 512 * 1024 * 1024;
@@ -14,7 +15,8 @@ const STALE_TMP: Duration = Duration::from_secs(60 * 60);
 #[derive(Clone, Debug)]
 pub struct AudioCache {
     dir: PathBuf,
-    max_bytes: u64,
+    max_bytes: Arc<AtomicU64>,
+    sibling_dirs: Vec<PathBuf>,
 }
 
 impl AudioCache {
@@ -28,15 +30,24 @@ impl AudioCache {
         };
         Self {
             dir: base.join("audio"),
-            max_bytes: DEFAULT_MAX_BYTES,
+            max_bytes: Arc::new(AtomicU64::new(DEFAULT_MAX_BYTES)),
+            sibling_dirs: Vec::new(),
         }
     }
 
     pub fn new(dir: impl Into<PathBuf>, max_bytes: u64) -> Self {
         Self {
             dir: dir.into(),
-            max_bytes,
+            max_bytes: Arc::new(AtomicU64::new(max_bytes)),
+            sibling_dirs: Vec::new(),
         }
+    }
+
+    /// Additional cache directories (such as cover art and cached pages) that count
+    /// toward `max_bytes` when pruning audio entries.
+    pub fn with_sibling_dirs(mut self, dirs: Vec<PathBuf>) -> Self {
+        self.sibling_dirs = dirs;
+        self
     }
 
     pub fn dir(&self) -> &Path {
@@ -44,7 +55,11 @@ impl AudioCache {
     }
 
     pub fn max_bytes(&self) -> u64 {
-        self.max_bytes
+        self.max_bytes.load(Ordering::Relaxed)
+    }
+
+    pub fn set_max_bytes(&self, max_bytes: u64) {
+        self.max_bytes.store(max_bytes, Ordering::Relaxed);
     }
 
     fn sanitize(uri: &str) -> String {
@@ -104,6 +119,23 @@ impl AudioCache {
     pub fn open(&self, uri: &str) -> Option<(u32, fs::File)> {
         Self::read_entry(&self.pinned_data_path(uri), &self.pinned_format_path(uri))
             .or_else(|| Self::read_entry(&self.data_path(uri), &self.format_path(uri)))
+    }
+
+    /// Returns `(format, path)` for a pinned or cached audio file on disk without reading it into RAM.
+    pub fn entry_path(&self, uri: &str) -> Option<(u32, PathBuf)> {
+        let check = |data_path: PathBuf, format_path: PathBuf| -> Option<(u32, PathBuf)> {
+            let meta = fs::metadata(&data_path).ok()?;
+            if !meta.is_file() || meta.len() < 64 {
+                return None;
+            }
+            let format = fs::read_to_string(format_path)
+                .ok()
+                .and_then(|s| s.trim().parse::<u32>().ok())
+                .unwrap_or(1);
+            Some((format, data_path))
+        };
+        check(self.pinned_data_path(uri), self.pinned_format_path(uri))
+            .or_else(|| check(self.data_path(uri), self.format_path(uri)))
     }
 
     pub fn get(&self, uri: &str) -> Option<(u32, Vec<u8>)> {
@@ -231,7 +263,9 @@ impl AudioCache {
         removed
     }
 
-    fn prune(&self) {
+    pub fn prune(&self) {
+        let sibling_bytes: u64 = self.sibling_dirs.iter().map(|d| dir_size(d)).sum();
+        let audio_budget = self.max_bytes().saturating_sub(sibling_bytes);
         let mut entries: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
         let Ok(read) = fs::read_dir(&self.dir) else {
             return;
@@ -240,26 +274,37 @@ impl AudioCache {
         for entry in read.flatten() {
             let path = entry.path();
             let kind = path.extension().and_then(|e| e.to_str());
-            if !matches!(kind, Some("ogg" | "tmp")) {
-                continue;
-            }
-            let Ok(meta) = entry.metadata() else { continue };
-            let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-            if kind == Some("tmp") {
-                if modified.elapsed().is_ok_and(|age| age > STALE_TMP) {
-                    let _ = fs::remove_file(&path);
+            match kind {
+                Some("tmp") => {
+                    let modified = entry
+                        .metadata()
+                        .ok()
+                        .and_then(|m| m.modified().ok())
+                        .unwrap_or(SystemTime::UNIX_EPOCH);
+                    if modified.elapsed().is_ok_and(|age| age > STALE_TMP) {
+                        let _ = fs::remove_file(&path);
+                    }
                 }
-                continue;
+                Some("fmt") => {
+                    if !path.with_extension("ogg").is_file() {
+                        let _ = fs::remove_file(&path);
+                    }
+                }
+                Some("ogg") => {
+                    let Ok(meta) = entry.metadata() else { continue };
+                    let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                    total = total.saturating_add(meta.len());
+                    entries.push((modified, meta.len(), path));
+                }
+                _ => {}
             }
-            total = total.saturating_add(meta.len());
-            entries.push((modified, meta.len(), path));
         }
-        if total <= self.max_bytes {
+        if total <= audio_budget {
             return;
         }
         entries.sort_by_key(|(t, _, _)| *t);
         for (_, len, path) in entries {
-            if total <= self.max_bytes {
+            if total <= audio_budget {
                 break;
             }
             if fs::remove_file(&path).is_ok() {
@@ -269,6 +314,24 @@ impl AudioCache {
             }
         }
     }
+}
+
+fn dir_size(dir: &Path) -> u64 {
+    let Ok(read) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in read.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            total = total.saturating_add(dir_size(&entry.path()));
+        } else if meta.is_file() {
+            total = total.saturating_add(meta.len());
+        }
+    }
+    total
 }
 
 /// A cache file being written. Dropping it without a commit deletes it.
@@ -451,5 +514,41 @@ mod tests {
         assert!(!old.exists() && new.exists());
         assert_eq!(fs::read_dir(cache.dir()).unwrap().count(), 5);
         let _ = fs::remove_dir_all(cache.dir());
+    }
+
+    #[test]
+    fn live_limit_reduction_and_sibling_budget_prune_immediately() {
+        let sib = std::env::temp_dir().join(format!("mystify-sib-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&sib);
+        fs::create_dir_all(&sib).unwrap();
+        fs::write(sib.join("cover.img"), vec![1u8; 300]).unwrap();
+
+        let cache = temp_cache("live-limit", 2000).with_sibling_dirs(vec![sib.clone()]);
+        for (i, uri) in ["a", "b", "c"].into_iter().enumerate() {
+            cache.put(uri, 1, &vec![2u8; 400]).unwrap();
+            age(&cache.data_path(uri), 300 - i as u64 * 10);
+        }
+        let orphan = cache.dir().join("orphan.fmt");
+        fs::write(&orphan, "1").unwrap();
+
+        // Total limit 1100 - sibling 300 = 800 bytes for audio (keeps 2 newest entries).
+        cache.set_max_bytes(1100);
+        cache.prune();
+
+        assert!(cache.open("a").is_none());
+        assert!(cache.open("b").is_some());
+        assert!(cache.open("c").is_some());
+        assert!(!orphan.exists());
+        let ogg_bytes: u64 = fs::read_dir(cache.dir())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("ogg"))
+            .map(|e| e.metadata().unwrap().len())
+            .sum();
+        assert_eq!(ogg_bytes, 800);
+        assert!(ogg_bytes + dir_size(&sib) <= 1100);
+
+        let _ = fs::remove_dir_all(cache.dir());
+        let _ = fs::remove_dir_all(&sib);
     }
 }

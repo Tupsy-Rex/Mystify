@@ -20,7 +20,6 @@ rust-glass = { path = "../../vendor/rust-glass" }
 mystify-core = { path = "../mystify-core" }
 mystify-player = { path = "../mystify-player" }
 tokio = { workspace = true, features = ["time"] }
-rust_h264 = "0.6.1"
 serde.workspace = true
 serde_json.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
@@ -37,7 +36,7 @@ rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]
 cpal = "0.18"
-windows = { version = "0.62.2", features = ["Win32_Media_Audio", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_Shell", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_WinRT", "Win32_Storage_FileSystem", "Media", "Foundation", "Globalization", "Storage_Streams", "Win32_Security", "Win32_System_Threading", "Win32_System_ProcessStatus"] }
+windows = { version = "0.62.2", features = ["Win32_Media_Audio", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_Shell", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_WinRT", "Win32_Storage_FileSystem", "Media", "Foundation", "Globalization", "Storage_Streams", "Win32_Security", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi"] }
 windows-registry = "0.101"
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -51,6 +50,12 @@ libc = "0.2"
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSGeometry", "NSObject", "NSString", "NSValue"] }
 objc2-media-player = { version = "0.3", features = ["MPMediaItem", "MPNowPlayingInfoCenter", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent", "block2", "objc2-app-kit", "objc2-core-foundation"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSImage", "NSResponder", "NSView", "NSMenu", "NSMenuItem", "NSToolbar", "NSWindow", "objc2-core-foundation"] }
+
+[target.'cfg(not(windows))'.dependencies]
+rust_h264 = "0.6.1"
+
+[dev-dependencies]
+rust_h264 = "0.6.1"
 
 [build-dependencies]
 protobuf-codegen = "3.7"

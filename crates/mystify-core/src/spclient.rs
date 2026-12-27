@@ -486,8 +486,8 @@ impl SpClient {
         body: &Value,
     ) -> Result<Value, SpotifyError> {
         let id = playlist_uri
-            .strip_prefix("spotify:playlist:")
-            .unwrap_or(playlist_uri);
+            .rsplit_once(":playlist:")
+            .map_or(playlist_uri, |(_, id)| id);
         let url = format!("{SPCLIENT_BASE}{PATH_PLAYLIST_V2}{}{PATH_PLAYLIST_CHANGES}", percent_encode(id));
         self.api.post_json(&url, body).await
     }

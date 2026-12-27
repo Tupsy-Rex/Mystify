@@ -981,6 +981,7 @@ impl Engine {
             PlayerCommand::ResumeSession(i) => return self.resume_session(i),
             PlayerCommand::SetSessionFile(path) => self.set_session_file(path),
             PlayerCommand::ClearSessions => self.clear_sessions(),
+            PlayerCommand::SetEarlier(tracks) => self.queue.set_earlier(tracks),
             PlayerCommand::SetRecentTracks(uris) => self.queue.listening.set_recent(uris),
             PlayerCommand::SetSnoozes(until) => return self.set_snoozes(until),
             PlayerCommand::SetSmartCrossfade(on) => self.queue.listening.smart_crossfade = on,
@@ -1225,8 +1226,9 @@ impl Engine {
                 self.state.format_label.clear();
                 self.state.stream_format = None;
                 self.state.sample_rate = 0;
+                let played = self.queue.take_earlier();
                 self.apply_meta_command(PlayerCommand::Restore {
-                    label, uri, tracks, index, position_ms, volume: self.state.volume,
+                    label, uri, tracks, index, position_ms, volume: self.state.volume, played,
                 });
                 self.pending = if paused { None } else { self.queue.current_track() };
                 if !paused {
@@ -1243,9 +1245,13 @@ impl Engine {
                 index,
                 position_ms,
                 volume,
+                played,
             } => {
                 self.sessions.reset_return_points();
                 self.queue.set_context(label, uri, tracks, index);
+                if let Some(played) = played {
+                    self.queue.resume_after(played);
+                }
                 self.queue.up_next.clear();
                 self.autoplay = None;
                 self.autoplay_suppress = None;
@@ -1410,7 +1416,7 @@ impl Engine {
                             .as_ref()
                             .map(|p| p.position_ms())
                             .unwrap_or(0);
-                        if pos > 3000 {
+                        if pos > 3000 && !self.queue.leaves_resumed() {
                             if let Some(player) = self.player.as_ref() {
                                 let _ = player.seek_ms(0);
                             }

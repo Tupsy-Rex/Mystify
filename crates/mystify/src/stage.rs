@@ -107,6 +107,7 @@ impl Desk {
                 }
             }
         }
+        self.v.lyrics_open = false;
         if self.v.pane == Pane::Lyrics {
             self.v.pane = Pane::None
         }
@@ -277,9 +278,12 @@ impl Desk {
         };
         let connected = snap.connected;
         let local_id = snap.local_id.clone();
-        let active = cluster
-            .active()
-            .cloned()
+        let active = self
+            .v
+            .casting
+            .upnp
+            .active_device_view()
+            .or_else(|| cluster.active().cloned())
             .or_else(|| cluster.device(&local_id).cloned())
             .or_else(|| {
                 Some(connect::DeviceView {
@@ -321,7 +325,7 @@ impl Desk {
         let footer_h = 32.;
         let footer_bottom = 6.;
         let content_h = (body.height() - footer_h - footer_bottom).max(120.);
-        let mut transfer: Option<(String, String, bool)> = None;
+        let mut transfer: Option<String> = None;
         let mut open_help = false;
         let content_rect = ui.allocate(vec2(body.width(), content_h));
         ui.in_rect("connect-body", content_rect, |ui| {
@@ -360,11 +364,12 @@ impl Desk {
                         }
                         draw_connect_active(ui, card, dev, swap, (1. - swap) * 6.);
                     }
-                    let others: Vec<connect::DeviceView> = cluster
-                        .devices
-                        .iter()
+                    let others: Vec<connect::DeviceView> = self
+                        .v
+                        .casting
+                        .with_speakers(&cluster.devices)
+                        .into_iter()
                         .filter(|d| active.as_ref().is_none_or(|a| a.id != d.id))
-                        .cloned()
                         .collect();
                     if !others.is_empty() {
                         ui.space(4.);
@@ -383,9 +388,10 @@ impl Desk {
                                 .v
                                 .connect_pending
                                 .as_ref()
-                                .is_some_and(|(id, _)| id == &dev.id);
-                            let available =
-                                connected && dev.can_play && !dev.is_offline && dev.can_transfer;
+                                .is_some_and(|(id, _)| id == &dev.id)
+                                || self.v.casting.is_starting(&dev.id);
+                            let is_upnp = dev.id.starts_with("upnp:");
+                            let available = (connected || is_upnp) && dev.can_play && !dev.is_offline && dev.can_transfer;
                             let anim_id = ui.make_id(("connect-row", &dev.id));
                             let sel = ui
                                 .ctx
@@ -468,30 +474,20 @@ impl Desk {
                                 ui.opacity = old;
                             }
                             if r.clicked() && !pending {
-                                if !connected {
+                                if !connected && !is_upnp {
                                     ui.ctx.toast(Some(Icon::Warning), tr("Spotify Connect is offline."));
                                 } else if dev.is_offline || !available {
                                     ui.ctx.toast(
                                         Some(Icon::Info),
                                         tr("This device can't receive playback."),
                                     );
-                                } else if cluster.active_device_id.is_empty() {
+                                } else if !is_upnp && !self.v.casting.upnp.is_active() && cluster.active_device_id.is_empty() {
                                     ui.ctx.toast(
                                         Some(Icon::Info),
                                         tr("There is no active playback to transfer."),
                                     );
                                 } else {
-                                    let paused = if cluster.active_device_id == local_id {
-                                        self.local.paused || !self.local.is_playing()
-                                    } else {
-                                        cluster.player.is_paused
-                                            || !cluster.player.is_active_playing()
-                                    };
-                                    transfer = Some((
-                                        cluster.active_device_id.clone(),
-                                        dev.id.clone(),
-                                        paused,
-                                    ));
+                                    transfer = Some(dev.id.clone());
                                 }
                             }
                         }
@@ -530,8 +526,8 @@ impl Desk {
                     "https://support.spotify.com/us/article/spotify-connect/".into(),
                 ));
         }
-        if let Some((from, to, paused)) = transfer {
-            self.connect_transfer(ui.ctx, &from, &to, paused);
+        if let Some(to) = transfer {
+            self.play_on(ui.ctx, &to);
         }
     }
     /// The big player: cover with its title and controls right beside it. Mode 1 adds the lyrics

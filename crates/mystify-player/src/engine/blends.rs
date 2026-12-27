@@ -116,6 +116,7 @@ fn play(start: usize) -> (Player, Vec<Track>) {
             mystify_core::local_files::LocalFile {
                 uri: format!("spotify:local:x:x:{title}:3"), path, title: title.into(),
                 artist: String::new(), album: String::new(), duration_ms: 3000,
+                track_number: 0, disc_number: 0,
             }
         }).into();
         mystify_core::local_files::save_registry(&files).unwrap();

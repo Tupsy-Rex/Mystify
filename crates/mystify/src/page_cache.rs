@@ -3,11 +3,22 @@
 use super::*;
 use std::{fs, path::Path, time::SystemTime};
 
-const BUDGET: u64 = 24 * 1024 * 1024;
-const LARGEST: usize = 12 * 1024 * 1024;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-fn root() -> PathBuf {
+pub const DEFAULT_BUDGET: u64 = 24 * 1024 * 1024;
+const LARGEST: usize = 12 * 1024 * 1024;
+static BUDGET: AtomicU64 = AtomicU64::new(DEFAULT_BUDGET);
+
+pub fn root() -> PathBuf {
     cover_cache::dir().with_file_name("pages")
+}
+
+pub fn set_budget(bytes: u64) {
+    BUDGET.store(bytes.max(1024 * 1024), Ordering::Relaxed);
+}
+
+pub fn prune_now() {
+    prune(&root(), BUDGET.load(Ordering::Relaxed));
 }
 fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf29ce484222325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3))
@@ -34,7 +45,7 @@ pub fn store(user: &str, r: &Route, page: &Page) {
     if let Some(path) = file(user, r) {
         write(&path, page);
         if WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 8 == 7 {
-            prune(&root(), BUDGET);
+            prune(&root(), BUDGET.load(Ordering::Relaxed));
         }
     }
 }
