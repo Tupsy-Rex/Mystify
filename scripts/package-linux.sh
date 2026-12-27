@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Makes the AppImage, the plain program and their checksums out of target/release/Mystify.
-# The names have to match `asset_name` in crates/mystify/src/updater.rs.
+# In the code the program is still called Mystify; the packages call it penguify.
+# The file names have to match `asset_name` in crates/mystify/src/updater.rs.
 # Set APPIMAGE_RUNTIME to a runtime that is already on disk to package without a download.
 set -euo pipefail
 
@@ -11,8 +12,8 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -1)
 binary=$root/target/release/Mystify
 out=$root/dist/linux
-plain=Mystify-$version-linux-x86_64
-appimage=Mystify-$version-x86_64.AppImage
+plain=Penguify-$version-linux-x86_64
+appimage=Penguify-$version-x86_64.AppImage
 
 # Distributions ship different versions of OpenSSL, so a download can't rely on theirs.
 if readelf -d "$binary" | grep -Eq 'NEEDED.*lib(ssl|crypto)'; then
@@ -32,17 +33,17 @@ fi
 echo "$runtime_sha256  $runtime" | sha256sum -c --quiet
 
 app=$work/AppDir
-install -Dm755 "$binary" "$app/usr/bin/Mystify"
-install -Dm644 "$root/assets/linux/mystify.desktop" "$app/usr/share/applications/mystify.desktop"
-install -Dm644 "$root/assets/logo-256.png" "$app/usr/share/icons/hicolor/256x256/apps/mystify.png"
-install -Dm644 "$root/LICENSE" "$app/usr/share/licenses/mystify/LICENSE"
-install -Dm644 "$root/crates/mystify-core/src/playplay/data/NOTICE.md" "$app/usr/share/licenses/mystify/NOTICE-playplay.md"
-install -Dm644 "$root/crates/mystify-core/src/readings/data/NOTICE.md" "$app/usr/share/licenses/mystify/NOTICE-readings.md"
-install -Dm644 "$root/crates/mystify-core/src/cast/NOTICE.md" "$app/usr/share/licenses/mystify/NOTICE-cast.md"
-ln -s usr/bin/Mystify "$app/AppRun"
-ln -s usr/share/applications/mystify.desktop "$app/mystify.desktop"
-ln -s usr/share/icons/hicolor/256x256/apps/mystify.png "$app/mystify.png"
-ln -s mystify.png "$app/.DirIcon"
+install -Dm755 "$binary" "$app/usr/bin/penguify"
+install -Dm644 "$root/assets/linux/penguify.desktop" "$app/usr/share/applications/penguify.desktop"
+install -Dm644 "$root/assets/logo-256.png" "$app/usr/share/icons/hicolor/256x256/apps/penguify.png"
+install -Dm644 "$root/LICENSE" "$app/usr/share/licenses/penguify/LICENSE"
+install -Dm644 "$root/crates/mystify-core/src/playplay/data/NOTICE.md" "$app/usr/share/licenses/penguify/NOTICE-playplay.md"
+install -Dm644 "$root/crates/mystify-core/src/readings/data/NOTICE.md" "$app/usr/share/licenses/penguify/NOTICE-readings.md"
+install -Dm644 "$root/crates/mystify-core/src/cast/NOTICE.md" "$app/usr/share/licenses/penguify/NOTICE-cast.md"
+ln -s usr/bin/penguify "$app/AppRun"
+ln -s usr/share/applications/penguify.desktop "$app/penguify.desktop"
+ln -s usr/share/icons/hicolor/256x256/apps/penguify.png "$app/penguify.png"
+ln -s penguify.png "$app/.DirIcon"
 
 # An AppImage is the runtime with a squashfs image of the folder behind it.
 mksquashfs "$app" "$work/image" -root-owned -noappend -comp zstd -quiet -no-progress

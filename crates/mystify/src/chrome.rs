@@ -321,7 +321,7 @@ pub fn strip(ctx: &mut Context, maximized: bool, native: bool) -> Option<Action>
     text(
         &mut ui,
         rect(24., 7., 100., 26.),
-        "Mystify",
+        crate::i18n::NAME,
         13.,
         Weight::Bold,
         text_color(),

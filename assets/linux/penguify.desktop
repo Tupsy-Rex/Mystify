@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=Mystify
+Name=Penguify
 GenericName=Music Player
 Comment=Play your Spotify library and local music
-Exec=Mystify
-Icon=mystify
+Exec=penguify
+Icon=penguify
 Terminal=false
 Categories=AudioVideo;Audio;Player;
 Keywords=music;spotify;player;lyrics;
-StartupWMClass=mystify
+StartupWMClass=penguify

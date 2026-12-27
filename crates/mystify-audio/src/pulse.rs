@@ -32,7 +32,7 @@ fn greet(socket: UnixStream) -> Option<Client> {
     // The greeting blocks, and a server that hangs must not take the player with it.
     socket.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
     let cookie = pulseaudio::cookie_path_from_env().and_then(|path| std::fs::read(path).ok());
-    Client::new_unix(c"Mystify", socket, cookie).ok()
+    Client::new_unix(text(crate::NAME), socket, cookie).ok()
 }
 
 /// Id and name of every device.
@@ -62,10 +62,10 @@ fn props(title: &str) -> Props {
     let binary = binary.as_deref().and_then(|p| p.file_name()?.to_str());
     let mut props = Props::new();
     for (key, value) in [
-        (Prop::ApplicationId, "mystify"),
-        (Prop::ApplicationIconName, "mystify"),
+        (Prop::ApplicationId, crate::ID),
+        (Prop::ApplicationIconName, crate::ID),
         (Prop::ApplicationVersion, env!("CARGO_PKG_VERSION")),
-        (Prop::ApplicationProcessBinary, binary.unwrap_or("Mystify")),
+        (Prop::ApplicationProcessBinary, binary.unwrap_or(crate::NAME)),
         (Prop::MediaRole, "music"),
         (Prop::MediaName, title),
     ] {
@@ -213,8 +213,8 @@ mod tests {
             panic!("the client asked for something else")
         };
         for (props, key, value) in [
-            (&app, Prop::ApplicationName, "Mystify"),
-            (&params.props, Prop::ApplicationIconName, "mystify"),
+            (&app, Prop::ApplicationName, crate::NAME),
+            (&params.props, Prop::ApplicationIconName, crate::ID),
             (&params.props, Prop::MediaRole, "music"),
             (&params.props, Prop::MediaName, "Vera Lund - Low Sun"),
         ] {

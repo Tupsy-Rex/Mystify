@@ -1056,6 +1056,8 @@ impl Desk {
                     &[("version", updater::CURRENT_VERSION)],
                 );
                 setting_hint(ui, &about);
+                #[cfg(target_os = "linux")]
+                setting_hint(ui, "Penguify is an unofficial Linux version of Mystify by Livasky. The Mystify project does not make or support it.");
                 if this.fold(ui, "legal", tr("Legal notices and licenses"), "") {
                     this.fold_body(ui, |this, ui| {
                         para(ui, tr("Spotify and the Spotify logo are trademarks of Spotify or its licensors. Music, artwork, lyrics and other content belong to their respective rights holders."));

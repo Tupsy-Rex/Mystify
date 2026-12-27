@@ -109,7 +109,9 @@ mod imp {
     use zbus::interface;
     use zbus::zvariant::{OwnedObjectPath, OwnedValue, Str, Value};
 
-    const BUS_NAME: &str = "org.kde.StatusNotifierItem.mystify";
+    const BUS_NAME: &str = "org.kde.StatusNotifierItem.penguify";
+    /// The original uses the same data folder, so it may be the one that is running.
+    const ORIGINAL_BUS_NAME: &str = "org.kde.StatusNotifierItem.mystify";
     const ITEM_PATH: &str = "/StatusNotifierItem";
     const ITEM: &str = "org.kde.StatusNotifierItem";
     const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -140,7 +142,7 @@ mod imp {
     fn tip() -> String {
         TIP.lock()
             .map(|s| s.clone())
-            .unwrap_or_else(|_| "Mystify".into())
+            .unwrap_or_else(|_| crate::i18n::NAME.into())
     }
 
     fn icon_pixmap() -> Vec<Pixmap> {
@@ -171,11 +173,11 @@ mod imp {
         }
         #[zbus(property)]
         fn id(&self) -> String {
-            "mystify".into()
+            crate::i18n::ID.into()
         }
         #[zbus(property)]
         fn title(&self) -> String {
-            "Mystify".into()
+            crate::i18n::NAME.into()
         }
         #[zbus(property)]
         fn status(&self) -> String {
@@ -191,7 +193,7 @@ mod imp {
         }
         #[zbus(property)]
         fn icon_name(&self) -> String {
-            "mystify".into()
+            crate::i18n::ID.into()
         }
         #[zbus(property)]
         fn icon_pixmap(&self) -> Vec<Pixmap> {
@@ -220,7 +222,7 @@ mod imp {
         #[zbus(property)]
         fn tool_tip(&self) -> (String, Vec<Pixmap>, String, String) {
             let t = tip();
-            ("mystify".into(), icon_pixmap(), t.clone(), t)
+            (crate::i18n::ID.into(), icon_pixmap(), t.clone(), t)
         }
         #[zbus(property)]
         fn item_is_menu(&self) -> bool {
@@ -404,12 +406,15 @@ mod imp {
         }
     }
 
-    /// Shows the window of the Mystify that is already running.
+    /// Shows the window of the player that is already running.
     pub fn raise_running() -> bool {
+        let raise = |conn: &zbus::blocking::Connection, name| {
+            conn.call_method(Some(name), ITEM_PATH, Some(ITEM), "Raise", &())
+                .is_ok_and(|reply| reply.body().deserialize().unwrap_or(false))
+        };
         zbus::blocking::connection::Builder::session()
             .and_then(|b| b.method_timeout(Duration::from_secs(1)).build())
-            .and_then(|conn| conn.call_method(Some(BUS_NAME), ITEM_PATH, Some(ITEM), "Raise", &()))
-            .is_ok_and(|reply| reply.body().deserialize().unwrap_or(false))
+            .is_ok_and(|conn| raise(&conn, BUS_NAME) || raise(&conn, ORIGINAL_BUS_NAME))
     }
 
     pub fn init(_window: std::sync::Arc<rust_glass::winit::window::Window>) {

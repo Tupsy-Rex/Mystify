@@ -87,9 +87,9 @@ fn appimage_of(exe: &Path, appimage: PathBuf, appdir: &Path) -> Option<PathBuf> 
 #[cfg(target_os = "linux")]
 fn asset_name(version: &str) -> String {
     if own_appimage().is_some() {
-        format!("Mystify-{version}-x86_64.AppImage")
+        format!("Penguify-{version}-x86_64.AppImage")
     } else {
-        format!("Mystify-{version}-linux-x86_64")
+        format!("Penguify-{version}-linux-x86_64")
     }
 }
 
@@ -566,9 +566,9 @@ fn write_user_desktop(exe: &Path) {
     }
     let exec = exe.to_string_lossy().replace('"', "\\\"");
     let text = format!(
-        "[Desktop Entry]\nType=Application\nName=Mystify\nComment=Independent Spotify client\nExec=\"{exec}\"\nIcon=mystify\nTerminal=false\nCategories=AudioVideo;Audio;Player;\n"
+        "[Desktop Entry]\nType=Application\nName=Penguify\nComment=Independent Spotify client\nExec=\"{exec}\"\nIcon=penguify\nTerminal=false\nCategories=AudioVideo;Audio;Player;\n"
     );
-    let _ = fs::write(dir.join("mystify.desktop"), text);
+    let _ = fs::write(dir.join("penguify.desktop"), text);
 }
 
 fn prune_previous() {

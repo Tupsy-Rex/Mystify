@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
+pub use mystify_core::{ID, NAME};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
@@ -167,6 +169,35 @@ impl Language {
 
 type Catalog = HashMap<String, String>;
 
+/// The name in the texts of the original project, which stay as they are for its updates to fit.
+const ORIGINAL: &str = "Mystify";
+
+/// Texts with the name in them that no language has translated yet.
+const UNTRANSLATED: [&str; 4] = [
+    "Check for newer Mystify releases",
+    "Choose which monitor Mystify opens on, or remember the last window position.",
+    "Comes with Mystify",
+    "Mystify’s source code is available under the MIT License and comes without warranty. Some bundled resources have separate terms.",
+];
+
+/// An English text of the app with our name in it. Titles from Spotify come through `tr` too, and
+/// a song may well be called "Mystify", so this only knows the texts of the app.
+fn renamed(key: &str) -> Option<&'static str> {
+    static TEXTS: OnceLock<Catalog> = OnceLock::new();
+    if NAME == ORIGINAL || !key.contains(ORIGINAL) {
+        return None;
+    }
+    let texts = TEXTS.get_or_init(|| {
+        let translated = catalog(Language::German).into_iter().flat_map(|c| c.keys()).map(String::as_str);
+        translated
+            .chain(UNTRANSLATED)
+            .filter(|key| key.contains(ORIGINAL))
+            .map(|key| (key.to_owned(), key.replace(ORIGINAL, NAME)))
+            .collect()
+    });
+    texts.get(key).map(String::as_str)
+}
+
 fn catalog(lang: Language) -> Option<&'static Catalog> {
     static OPEN: [OnceLock<Catalog>; Language::ALL.len()] = [const { OnceLock::new() }; Language::ALL.len()];
     let json = match lang {
@@ -184,7 +215,15 @@ fn catalog(lang: Language) -> Option<&'static Catalog> {
         Language::Chinese => include_str!("zh.json"),
         Language::Japanese => include_str!("ja.json"),
     };
-    Some(OPEN[lang.index()].get_or_init(|| serde_json::from_str(json).expect("language catalog")))
+    Some(OPEN[lang.index()].get_or_init(|| {
+        let mut texts: Catalog = serde_json::from_str(json).expect("language catalog");
+        if NAME != ORIGINAL {
+            for (_, text) in texts.iter_mut().filter(|(key, _)| key.contains(ORIGINAL)) {
+                *text = text.replace(ORIGINAL, NAME);
+            }
+        }
+        texts
+    }))
 }
 
 static CURRENT: AtomicU8 = AtomicU8::new(0);
@@ -226,7 +265,7 @@ pub fn tr<'a>(key: &'a str) -> &'a str {
             "Queue tab" => "Queue",
             "Lyrics tab" => "Lyrics",
             "Details tab" => "Details",
-            _ => key,
+            _ => renamed(key).unwrap_or(key),
         },
     }
 }
@@ -518,6 +557,42 @@ mod tests {
             map["Welcome to Mystify"],
             lookup(Language::Russian, "Welcome to Mystify").unwrap()
         );
+    }
+
+    /// Goes through the code, as the original project adds texts with its name in them.
+    #[test]
+    fn texts_of_the_app_have_our_name() {
+        fn read(dir: &std::path::Path, code: &mut String) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    read(&path, code)
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("i18n/mod.rs") {
+                    *code += &std::fs::read_to_string(path).unwrap()
+                }
+            }
+        }
+        let mut code = String::new();
+        read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut code);
+        let texts: Vec<_> = ["tr(", "tf("]
+            .iter()
+            .flat_map(|call| code.match_indices(call))
+            // Not the end of another name, like `from_str`.
+            .filter(|(at, _)| !code[..*at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+            .filter_map(|(at, call)| code[at + call.len()..].trim_start().strip_prefix('"')?.split('"').next())
+            .filter(|text| text.contains(ORIGINAL))
+            .collect();
+        assert!(texts.len() > 40, "found only {texts:?}");
+        for text in texts {
+            assert_eq!(tr(text), text.replace(ORIGINAL, NAME));
+        }
+        for language in Language::ALL {
+            let left: Vec<_> = catalog(language).into_iter().flatten().filter(|(_, v)| NAME != ORIGINAL && v.contains(ORIGINAL)).collect();
+            assert!(left.is_empty(), "{language:?} {left:?}");
+        }
+        for title in ["Mystify", "Mystify (Live)", "Songs like Mystify"] {
+            assert_eq!(tr(title), title, "the name of a song stays");
+        }
     }
 
     #[test]

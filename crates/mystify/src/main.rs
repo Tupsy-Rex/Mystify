@@ -607,7 +607,7 @@ impl Mystify {
                     }
                 }
                 _ => {
-                    welcome_header(ui, tr("Mystify"), tr("Connecting to Spotify…"), t, true);
+                    welcome_header(ui, i18n::NAME, tr("Connecting to Spotify…"), t, true);
                     ui.in_rect("busy", sub(a, w * 0.5 - 14., 210., 28., 28.), |ui| {
                         ui.spinner();
                     });
@@ -1133,8 +1133,8 @@ fn run_app() -> Result<(), String> {
         Options {
             #[cfg(windows)]
             visible: !app.start_minimized,
-            title: tr("Mystify").into(),
-            app_id: "mystify".into(),
+            title: i18n::NAME.into(),
+            app_id: i18n::ID.into(),
             icon: Some(chrome::app_icon()),
             size: initial_size,
             min_size: MIN_SIZE,
@@ -1158,7 +1158,7 @@ fn report_startup_error(error: &str) {
             .encode_utf16()
             .chain(Some(0))
             .collect();
-        let title: Vec<u16> = tr("Mystify").encode_utf16().chain(Some(0)).collect();
+        let title: Vec<u16> = i18n::NAME.encode_utf16().chain(Some(0)).collect();
         unsafe {
             MessageBoxW(
                 None,
@@ -1169,7 +1169,7 @@ fn report_startup_error(error: &str) {
         }
     }
     #[cfg(not(windows))]
-    eprintln!("Mystify couldn’t start: {error}");
+    eprintln!("{} couldn’t start: {error}", i18n::NAME);
 }
 
 #[test]

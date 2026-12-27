@@ -141,7 +141,7 @@ impl Keys {
 #[cfg(not(test))]
 fn with_keys<R>(f: impl FnOnce(&SecretService, &mut Keys) -> R) -> R {
     static KEYS: std::sync::Mutex<Keys> = std::sync::Mutex::new(Keys::new());
-    let store = SecretService { label: "Mystify login key", purpose: "session-key-v1" };
+    let store = SecretService { label: "Penguify login key", purpose: "session-key-v1" };
     f(&store, &mut KEYS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 

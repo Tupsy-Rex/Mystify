@@ -3,14 +3,14 @@
 # adds its checksum to the same list. Needs flatpak, but neither flatpak-builder nor the runtime.
 set -euo pipefail
 
-id=io.github.tupsy_rex.Mystify
+id=io.github.tupsy_rex.Penguify
 runtime_version=26.08
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -1)
 binary=$root/target/release/Mystify
 out=$root/dist/linux
-bundle=Mystify-$version-x86_64.flatpak
+bundle=Penguify-$version-x86_64.flatpak
 
 if readelf -d "$binary" | grep -Eq 'NEEDED.*lib(ssl|crypto)'; then
   echo "Build with --features vendored-tls first: this one needs the OpenSSL of this computer." >&2
@@ -30,11 +30,11 @@ name=$id
 runtime=org.freedesktop.Platform/x86_64/$runtime_version
 sdk=org.freedesktop.Sdk/x86_64/$runtime_version
 EOF
-install -Dm755 "$binary" "$files/bin/Mystify"
+install -Dm755 "$binary" "$files/bin/penguify"
 install -Dm644 "$root/assets/logo-256.png" "$files/share/icons/hicolor/256x256/apps/$id.png"
 install -Dm644 "$root/assets/linux/$id.metainfo.xml" "$files/share/metainfo/$id.metainfo.xml"
 install -d "$files/share/applications"
-sed "s/^Icon=.*/Icon=$id/" "$root/assets/linux/mystify.desktop" > "$files/share/applications/$id.desktop"
+sed "s/^Icon=.*/Icon=$id/" "$root/assets/linux/penguify.desktop" > "$files/share/applications/$id.desktop"
 install -Dm644 "$root/LICENSE" "$files/share/licenses/$id/LICENSE"
 install -Dm644 "$root/crates/mystify-core/src/playplay/data/NOTICE.md" "$files/share/licenses/$id/NOTICE-playplay.md"
 install -Dm644 "$root/crates/mystify-core/src/readings/data/NOTICE.md" "$files/share/licenses/$id/NOTICE-readings.md"
@@ -42,15 +42,15 @@ install -Dm644 "$root/crates/mystify-core/src/cast/NOTICE.md" "$files/share/lice
 
 # Names on the bus: the password manager, media keys, and the tray icon.
 flatpak build-finish "$app" \
-  --command=Mystify \
+  --command=penguify \
   --share=network --share=ipc \
   --socket=wayland --socket=fallback-x11 --socket=pulseaudio \
   --device=dri \
   --filesystem=xdg-music:ro \
   --talk-name=org.freedesktop.secrets \
-  --own-name=org.mpris.MediaPlayer2.mystify \
+  --own-name=org.mpris.MediaPlayer2.penguify \
   --talk-name=org.kde.StatusNotifierWatcher \
-  --own-name=org.kde.StatusNotifierItem.mystify
+  --own-name=org.kde.StatusNotifierItem.penguify
 
 mkdir -p "$out"
 flatpak build-export --arch=x86_64 "$work/repo" "$app" stable

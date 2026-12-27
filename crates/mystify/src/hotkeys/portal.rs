@@ -13,7 +13,7 @@ use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 /// The name of the desktop entry, by which the desktop knows the app.
-const APP_ID: &str = "mystify";
+const APP_ID: &str = crate::i18n::ID;
 
 /// What the desktop stores, what it shows, and the keys to suggest. Never change an id.
 const KEYS: [(Hotkey, &str, &str, &str); 5] = [
