@@ -208,7 +208,7 @@ impl Desk {
                                     ui.painter().text(
                                         vec2(x, rr.center().y - l.size.y * 0.5),
                                         &l,
-                                        MUTED,
+                                        muted_color(),
                                     );
                                 }
                                 if clickable && r.clicked() {

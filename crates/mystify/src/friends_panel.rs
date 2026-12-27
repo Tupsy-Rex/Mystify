@@ -139,7 +139,7 @@ impl Desk {
             if name_r.clicked() {
                 self.visit(Route::User(friend.user.uri.clone()));
             }
-            WHITE.lerp(accent_color(), name_h * 0.65)
+            text_color().lerp(accent_color(), name_h * 0.65)
         } else {
             WHITE
         };

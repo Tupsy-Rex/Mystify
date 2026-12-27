@@ -368,7 +368,7 @@ impl Desk {
         let label = if self.extra.everyday.remaining {
             format!("−{}", format_ms(duration.saturating_sub((duration as f32 * pos) as u64)))
         } else { format_ms(duration) };
-        center(ui, time, &label, 12., Weight::Medium, MUTED.lerp(text_color(), h))
+        center(ui, time, &label, 12., Weight::Medium, muted_color().lerp(text_color(), h))
     }
     fn remote_volume_locked(&self) -> bool {
         self.remote_target().is_some_and(|id| {
@@ -668,7 +668,7 @@ impl Desk {
         }
         self.v.right_targets.push((a, Menu::track(t.clone(), None)));
         let (r, h) = hit(ui, "title", top, name(&t));
-        text(ui, top, name(&t), size, Weight::Semibold, WHITE.lerp(accent_color(), h));
+        text(ui, top, name(&t), size, Weight::Semibold, text_color().lerp(accent_color(), h));
         if r.clicked() && !self.open_song_release(&t) {
             self.expand_player()
         }
@@ -1227,7 +1227,9 @@ impl Desk {
                 self.side_row(ui, b, &recent_item_from_track(t), t.explicit, h, false);
                 if is_smart {
                     let badge = Rect::from_center_size(vec2(b.left() + 47.4, b.center().y + 18.6), Vec2::splat(16.));
-                    ui.painter().fill(badge, Corner::Capsule, Color::black(0.82));
+                    // A light panel shows the accent on its own color, not on black.
+                    let under = if css::light() { css::side().unwrap_or(WHITE) } else { Color::black(0.82) };
+                    ui.painter().fill(badge, Corner::Capsule, under);
                     ui.painter().icon(badge.center(), 11., Icon::Sparkles, accent_color());
                 }
                 return;

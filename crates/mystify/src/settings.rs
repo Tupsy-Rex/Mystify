@@ -977,7 +977,7 @@ impl Desk {
                     if !current.is_empty() {
                         let a = row(ui, 20.);
                         let l = clamp(ui, &current, 12., Weight::Regular, a.width(), 1);
-                        ui.painter().text(vec2(a.left(), a.center().y - l.size.y * 0.5), &l, MUTED);
+                        ui.painter().text(vec2(a.left(), a.center().y - l.size.y * 0.5), &l, muted_color());
                     }
                     ui.ctx.request_repaint_after(Duration::from_millis(33));
                 }

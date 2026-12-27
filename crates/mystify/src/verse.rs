@@ -228,7 +228,7 @@ impl Desk {
                         copy_menu = Some(line.words.clone());
                     }
                     let x = if l.is_rtl { a.right() - layout.size.x - 12. } else { a.left() + timestamp + 12. };
-                    ui.painter().text(vec2(x, a.top() + 10.), &layout, WHITE);
+                    ui.painter().text(vec2(x, a.top() + 10.), &layout, text_color());
                 }
                 if !found { center(ui, b, tr("No matching lines"), 16., Weight::Medium, MUTED); }
             });

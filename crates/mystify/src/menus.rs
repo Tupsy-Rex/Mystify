@@ -418,8 +418,16 @@ impl Desk {
     }
 
     /// Dialogs sit in the middle of the window, menus where they were opened.
-    fn menu_area(&self, ctx: &Context, m: &Menu, entries: &[Entry]) -> Rect {
-        let size = Self::menu_size(ctx, m, entries);
+    fn menu_area(&self, ctx: &mut Context, m: &Menu, entries: &[Entry]) -> Rect {
+        let mut size = Self::menu_size(ctx, m, entries);
+        if matches!(m, ShuffleStyle) {
+            // "Smart shuffle" and what it does need more than the usual width in many languages.
+            for e in entries {
+                let hint = e.hint.as_deref().map_or(0., |h| ctx.measure(h, 12.5, Weight::Medium).x);
+                let needed = ctx.measure(&e.label, 14.5, Weight::Medium).x + hint + 74. + MENU_PAD * 2.;
+                size.x = size.x.max(needed.min(ctx.screen.width() - 24.)).ceil();
+            }
+        }
         if m.is_dialog() || matches!(m, Logout) {
             Rect::from_center_size(ctx.screen.center(), size)
         } else {
@@ -743,7 +751,7 @@ fn menu_rows(ui: &mut Ui, entries: Vec<Entry>) -> Rows {
             let text_color = if danger {
                 PINK
             } else {
-                WHITE.lerp(MUTED, 0.08 * (1. - hv))
+                ui_kit::text_color().lerp(muted_color(), 0.08 * (1. - hv))
             };
             let mut p = ui.painter();
             p.fill(item, 12., Color::white(0.105 * hv));
@@ -778,7 +786,7 @@ fn menu_rows(ui: &mut Ui, entries: Vec<Entry>) -> Rows {
                     hint,
                     12.5,
                     Weight::Medium,
-                    FAINT.lerp(MUTED, hv),
+                    faint_color().lerp(muted_color(), hv),
                 );
                 label_right -= tw + 10.;
             }

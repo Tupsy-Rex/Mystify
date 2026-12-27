@@ -401,9 +401,9 @@ impl Desk {
                 if item.error.is_some() {
                     PINK
                 } else if item.enabled {
-                    accent_color().lerp(WHITE, 0.35)
+                    accent_color().lerp(text_color(), 0.35)
                 } else {
-                    WHITE.fade(0.85)
+                    text_color().fade(0.85)
                 },
             );
         }
@@ -547,9 +547,9 @@ impl Desk {
                 if item.error.is_some() {
                     PINK
                 } else if item.enabled {
-                    accent_color().lerp(WHITE, 0.3)
+                    accent_color().lerp(text_color(), 0.3)
                 } else {
-                    WHITE.fade(0.85)
+                    text_color().fade(0.85)
                 },
             );
         }
@@ -682,12 +682,12 @@ fn draw_status_badge(ui: &mut Ui, anchor: Vec2, item: &ExtSnapshot, align_right:
         (
             tr("Running"),
             accent_color().fade(0.26),
-            accent_color().lerp(WHITE, 0.45),
+            accent_color().lerp(text_color(), 0.45),
         )
     } else if item.enabled {
         (tr("Starting…"), Color::white(0.12), WHITE)
     } else {
-        (tr("Off"), Color::black(0.32), muted_color())
+        (tr("Off"), if css::light() { Color::white(0.1) } else { Color::black(0.32) }, muted_color())
     };
     let w = ui.ctx.measure(label, 11., Weight::Semibold).x + 18.;
     let x = if align_right { anchor.x - w } else { anchor.x };

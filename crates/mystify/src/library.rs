@@ -1079,7 +1079,7 @@ impl Desk {
             let (r, h) = hit(ui, ("tile", &i.uri), b, title);
             self.v.right_targets.push((b, Menu::library_item(i)));
             folder_art(ui, sub(b, 0., 0., z, z));
-            text(ui, sub(b, 1., z + 7., z - 2., 21.), title, 14.5, Weight::Semibold, WHITE.lerp(accent_color(), h));
+            text(ui, sub(b, 1., z + 7., z - 2., 21.), title, 14.5, Weight::Semibold, text_color().lerp(accent_color(), h));
             text(ui, sub(b, 1., z + 27., z - 2., 19.), &item_line(i), 13., Weight::Regular, MUTED);
             if r.clicked() {
                 self.go(Route::Library(i.uri.clone()))
@@ -1350,7 +1350,7 @@ impl Desk {
         };
         let room = (a.width() - 340.).max(110.);
         let l = clamp(ui, &label, 13.5, Weight::Semibold, room, 1);
-        ui.painter().text(vec2(a.left() + 14., a.center().y - l.size.y * 0.5), &l, WHITE);
+        ui.painter().text(vec2(a.left() + 14., a.center().y - l.size.y * 0.5), &l, text_color());
         let can = !tracks.is_empty();
         let mut x = a.right() - 8.;
         let cancel_w = 32.;
@@ -1544,11 +1544,11 @@ impl Desk {
                     ui.painter().icon(c, 19., Icon::CheckCircle, accent_color());
                 } else {
                     let ring = Rect::from_center_size(c, Vec2::splat(18.));
-                    ui.painter().stroke(ring, Corner::Capsule, 1.6, WHITE.fade(0.4 + 0.35 * hover));
+                    ui.painter().stroke(ring, Corner::Capsule, 1.6, text_color().fade(0.4 + 0.35 * hover));
                 }
             } else if play_hover > 0.01 {
                 let glyph = if self.audio.is_playing() && self.is_here(list.uri, t, i) { Icon::Pause } else { Icon::Play };
-                ui.painter().icon(index.center(), 15., glyph, WHITE.fade(play_hover));
+                ui.painter().icon(index.center(), 15., glyph, text_color().fade(play_hover));
             }
             if on && play_hover < 0.99 && !(choosing && pickable) {
                 let old = ui.opacity;

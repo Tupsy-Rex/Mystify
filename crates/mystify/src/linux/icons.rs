@@ -70,6 +70,15 @@ const NAMES: &[(Icon, &[&str])] = &[
     (Icon::Window, &["window", "window-new"]),
 ];
 
+/// Styles of shuffling, which no theme has icons for. They get the arrows of the theme, and the sign
+/// above ours that tells them apart.
+const STYLES: [Icon; 3] = [Icon::ShuffleBalanced, Icon::ShuffleFresh, Icon::ShuffleSmart];
+/// How far down that sign goes in our icons, and how far the arrow beside it starts, as shares of the
+/// size. It has the part left of `BESIDE` all the way down.
+const SIGN: f32 = 7.6 / 24.;
+const ARROW: f32 = 5.3 / 24.;
+const BESIDE: f32 = 16. / 24.;
+
 /// Icons that are pictures of a line of text cost nothing, a photo as an icon would.
 const LARGEST: u64 = 64 * 1024;
 /// How far themes may lead to others.
@@ -174,7 +183,45 @@ fn stands_in(file: &std::path::Path) -> bool {
 /// Draws the icons of the theme with this name.
 pub fn source(theme: &str) -> IconSource {
     let icons = load(theme);
-    Arc::new(move |icon, px| mask(icons.get(&icon)?, px))
+    Arc::new(move |icon, px| {
+        if STYLES.contains(&icon) {
+            return styled(icon, icons.get(&Icon::Shuffle)?, px);
+        }
+        mask(icons.get(&icon)?, px)
+    })
+}
+
+/// The arrows of a theme, moved down for the sign of this style. They only shrink where a theme has
+/// them too high for that.
+fn styled(style: Icon, arrows: &usvg::Tree, px: u32) -> Option<Vec<u8>> {
+    let n = px.max(1) as usize;
+    let rows = |mask: &[u8]| {
+        let mut used = mask.chunks(n).enumerate().filter(|(_, row)| row.iter().any(|c| *c > 24)).map(|(y, _)| y);
+        let first = used.next()?;
+        Some((first, used.last().unwrap_or(first)))
+    };
+    let space = n as f32 * (1. - SIGN);
+    let mut zoom = zoom(arrows, n as u32)?;
+    let mut shape = draw(arrows, n as u32, zoom)?;
+    let (mut top, mut bottom) = rows(&shape)?;
+    if (bottom + 1 - top) as f32 > space {
+        zoom *= space / (bottom + 1 - top) as f32;
+        shape = draw(arrows, n as u32, zoom)?;
+        (top, bottom) = rows(&shape)?;
+    }
+    let mut out = vec![0; n * n];
+    out[(n - 1 - bottom + top) * n..].copy_from_slice(&shape[top * n..(bottom + 1) * n]);
+    let (sign, wide, high) = style.rasterize(n as u32);
+    if (wide as usize, high as usize) != (n, n) {
+        return None;
+    }
+    let share = |of: f32| (n as f32 * of).round() as usize;
+    for y in 0..share(SIGN) {
+        for x in 0..if y < share(ARROW) { n } else { share(BESIDE) } {
+            out[y * n + x] = out[y * n + x].max(sign[y * n + x])
+        }
+    }
+    Some(out)
 }
 
 /// Whether an icon still says the same in a single color. A white cross on a red circle would not.
@@ -206,24 +253,27 @@ const ZOOM: f32 = 1.18;
 
 /// Coverage with `px` pixels on each side. The icon is enlarged as far as nothing is cut off.
 fn mask(tree: &usvg::Tree, px: u32) -> Option<Vec<u8>> {
-    let n = px.max(1);
+    draw(tree, px.max(1), zoom(tree, px.max(1))?)
+}
+
+fn draw(tree: &usvg::Tree, n: u32, zoom: f32) -> Option<Vec<u8>> {
     let (w, h) = (tree.size().width(), tree.size().height());
-    let draw = |zoom: f32| {
-        let mut map = tiny_skia::Pixmap::new(n, n)?;
-        let scale = zoom * n as f32 / w.max(h);
-        let at = |side: f32| (n as f32 - side * scale) * 0.5;
-        resvg::render(tree, tiny_skia::Transform::from_row(scale, 0., 0., scale, at(w), at(h)), &mut map.as_mut());
-        Some(map.pixels().iter().map(|p| p.alpha()).collect::<Vec<u8>>())
-    };
-    let plain = draw(1.)?;
+    let mut map = tiny_skia::Pixmap::new(n, n)?;
+    let scale = zoom * n as f32 / w.max(h);
+    let at = |side: f32| (n as f32 - side * scale) * 0.5;
+    resvg::render(tree, tiny_skia::Transform::from_row(scale, 0., 0., scale, at(w), at(h)), &mut map.as_mut());
+    Some(map.pixels().iter().map(|p| p.alpha()).collect())
+}
+
+/// How far an icon can grow until it reaches a side.
+fn zoom(tree: &usvg::Tree, n: u32) -> Option<f32> {
     // Pixels between the icon and the nearest side.
-    let used = plain.iter().enumerate().filter(|(_, c)| **c > 0).map(|(i, _)| {
+    let used = draw(tree, n, 1.)?.into_iter().enumerate().filter(|(_, c)| *c > 0).map(|(i, _)| {
         let (x, y) = (i as u32 % n, i as u32 / n);
         x.min(y).min(n - 1 - x).min(n - 1 - y)
     });
     let room = used.min().unwrap_or(0);
-    let zoom = (n as f32 / (n - 2 * room).max(1) as f32).min(ZOOM);
-    if zoom > 1. { draw(zoom) } else { Some(plain) }
+    Some((n as f32 / (n - 2 * room).max(1) as f32).min(ZOOM))
 }
 
 #[cfg(test)]
@@ -290,6 +340,22 @@ mod tests {
     }
 
     #[test]
+    fn styles_of_shuffling_keep_the_arrows_of_the_theme() {
+        // One as high as Breeze has them, and one that fills everything.
+        for inside in [r#"<path d="M3 6h16v10H3z"/>"#, r#"<path d="M1 1h20v20H1z"/>"#] {
+            let arrows = tree(inside);
+            for n in [16u32, 20, 44] {
+                let all: Vec<_> = STYLES.iter().map(|s| styled(*s, &arrows, n).unwrap()).collect();
+                let line = (n as f32 * SIGN).round() as usize * n as usize;
+                assert!(all.iter().all(|m| m[..line].iter().any(|c| *c > 100)), "sign at {n}");
+                assert!(all.iter().all(|m| m[m.len() - n as usize..].iter().any(|c| *c > 24)), "arrows at {n}");
+                assert!(all[0][line + n as usize..] == all[1][line + n as usize..], "the same arrows at {n}");
+                assert!(all[0] != all[1] && all[1] != all[2] && all[0] != all[2]);
+            }
+        }
+    }
+
+    #[test]
     fn an_unknown_theme_is_no_problem() {
         assert_eq!(chain("../../etc", &[]), ["breeze-dark", "breeze"]);
         source("there-is-no-such-theme")(Icon::Play, 16);
@@ -306,10 +372,11 @@ mod tests {
             let same = icons.iter().filter(|(i, t)| breeze.get(i).is_some_and(|b| mask(b, 44) == mask(t, 44))).count();
             println!("theme {theme}: {own} folders, {} icons, {same} as in Breeze, {:?}", icons.len(), start.elapsed());
             let Ok(out) = std::env::var("LAB_OUT") else { continue };
-            let mut sheet = tiny_skia::Pixmap::new(48 * 15, 48 * 4).unwrap();
+            let from = source(theme);
+            let mut sheet = tiny_skia::Pixmap::new(48 * 15, 48 * 5).unwrap();
             sheet.fill(tiny_skia::Color::WHITE);
-            for (at, (icon, _)) in NAMES.iter().enumerate() {
-                let Some(mask) = icons.get(icon).and_then(|t| mask(t, 32)) else { continue };
+            for (at, icon) in NAMES.iter().map(|(icon, _)| *icon).chain(STYLES).enumerate() {
+                let Some(mask) = from(icon, 32) else { continue };
                 for (i, c) in mask.iter().enumerate() {
                     let (x, y) = ((at % 15) * 48 + 8 + i % 32, (at / 15) * 48 + 8 + i / 32);
                     let v = 255 - c;

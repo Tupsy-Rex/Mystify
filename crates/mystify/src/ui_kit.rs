@@ -372,7 +372,7 @@ pub fn artist_links(
 /// Mint-green verified seal with a transparent check cutout (matches the badge asset).
 pub fn verified_badge(ui: &mut Ui, center: Vec2, size: f32) {
     let mut p = ui.painter();
-    p.icon(center, size, Icon::VerifiedBadge, Color::hex(0xc5f0c9));
+    p.icon(center, size, Icon::VerifiedBadge, if css::light() { mark_color() } else { Color::hex(0xc5f0c9) });
 }
 
 pub const EXPLICIT_BADGE_ADVANCE: f32 = 17.;

@@ -571,7 +571,7 @@ impl Desk {
         if flat && self.mixes(uri) {
             let r = ui.interact(ui.make_id(("mixed-sort", uri)), combo, Sense::Hover);
             text(ui, sub(combo, 12., 0., combo.width() - 36., combo.height()), tr("Custom order"), 14., Weight::Medium, MUTED);
-            ui.painter().icon(vec2(combo.right() - 12., combo.center().y), 16., Icon::Sliders, MUTED);
+            ui.painter().icon(vec2(combo.right() - 12., combo.center().y), 16., Icon::Sliders, muted_color());
             if r.hovered {
                 ui.ctx.cursor = rust_glass::context::Cursor::NotAllowed;
                 tooltip(ui.ctx, r.id, combo, tr("Turn off mix to change your sort order"));
@@ -689,7 +689,7 @@ impl Desk {
             let b = Rect::from_center_size(a.center(), Vec2::splat(42.));
             let mut p = ui.painter();
             p.fill(b, Corner::Capsule, Color::black(0.65 * alpha));
-            p.icon(b.center(), 22., Icon::ArrowsOut, WHITE.fade(alpha));
+            p.icon(b.center(), 22., Icon::ArrowsOut, css::ON_ART.fade(alpha));
         }
         if r.clicked() {
             self.v.enlarged_art = Some(ArtworkPreview {
@@ -899,7 +899,7 @@ impl Desk {
         let whole = ui.layout_text(s, &TextStyle::new(13.5).wrap(w));
         let l = if open { whole.clone() } else { short.clone() };
         let a = row(ui, l.size.y);
-        ui.painter().text(a.min, &l, MUTED);
+        ui.painter().text(a.min, &l, muted_color());
         if whole.size.y > short.size.y + 1. {
             let a = row(ui, 24.);
             if link_text_ex(ui, ("read", key), a, if open { tr("Show less") } else { tr("Show more") }, 13., Weight::Semibold, WHITE).0 && !self.v.opened.remove(key) {

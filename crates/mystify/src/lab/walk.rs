@@ -10,9 +10,13 @@ use rust_glass::{accessibility::Node, headless::Headless, input::{Event as E, Mo
 mod casting;
 mod discover;
 #[cfg(target_os = "linux")]
+mod kde_windows;
+#[cfg(target_os = "linux")]
 mod linux_desktop;
 mod own_sections;
 mod own_themes;
+#[cfg(target_os = "linux")]
+mod shuffle_styles;
 
 const NORMAL: (u32, u32) = (1340, 844);
 const SMALL: (u32, u32) = (760, 540);
@@ -829,8 +833,12 @@ async fn kde_more(to: &str, colors: css::KdeColors) {
     }
     w.desk().v.pane = Pane::None;
     w.wait().await;
-    w.right_press(vec2(700., 500.));
+    // Beside the name, as the middle of the row is the name of the album.
+    let row = w.node("Cabin 412").expect("the first song").rect;
+    let song = vec2(row.left() + 260., row.center().y);
+    w.right_press(song);
     w.wait().await;
+    assert!(w.find("Add to queue").is_some(), "the menu of a song");
     w.save(&format!("{to}-20-song-menu"));
     w.tap(Key::Escape);
     w.wait().await;

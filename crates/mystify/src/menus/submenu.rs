@@ -305,7 +305,7 @@ impl Desk {
                                     vec2(b.right() - 18., b.center().y),
                                     15.,
                                     Icon::ChevronRight,
-                                    MUTED,
+                                    muted_color(),
                                 );
                             }
                             if r.clicked() {

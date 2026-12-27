@@ -338,7 +338,7 @@ fn detail_about(ui: &mut Ui, item: &ExtSnapshot) {
                 TextStyle::new(14.5)
                     .weight(if has_about { Weight::Medium } else { Weight::Regular })
                     .wrap(ui.available_width()),
-                if has_about { WHITE } else { muted_color() },
+                if has_about { text_color() } else { muted_color() },
             );
         }
         if has_about {
@@ -405,7 +405,7 @@ fn detail_usage(ui: &mut Ui, item: &ExtSnapshot) {
                             TextStyle::new(13.5)
                                 .weight(Weight::Semibold)
                                 .wrap(ui.available_width()),
-                            WHITE,
+                            text_color(),
                         );
                         ui.styled_text(
                             body.trim(),

@@ -1646,7 +1646,7 @@ impl News {
                                     ui.painter().text(
                                         vec2(r.left() + 46., r.top()),
                                         &laid,
-                                        WHITE.fade(0.84),
+                                        text_color().fade(0.84),
                                     );
                                 } else {
                                     let laid = ui.layout_text(&line.text, &top_style);
@@ -1658,7 +1658,7 @@ impl News {
                                         Icon::Check,
                                         accent_color(),
                                     );
-                                    ui.painter().text(vec2(r.left() + 34., r.top()), &laid, WHITE);
+                                    ui.painter().text(vec2(r.left() + 34., r.top()), &laid, text_color());
                                 }
                             }
                             ui.space(4.);

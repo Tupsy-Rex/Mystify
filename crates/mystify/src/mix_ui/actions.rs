@@ -130,9 +130,9 @@ impl Desk {
                     &TextStyle::new(21.).weight(Weight::Bold).wrap(a.width()),
                 );
                 let detail = ui.layout_text(tr(body), &TextStyle::new(14.).wrap(a.width()));
-                ui.painter().text(a.min, &heading, WHITE);
+                ui.painter().text(a.min, &heading, text_color());
                 ui.painter()
-                    .text(a.min + vec2(0., heading.size.y + 10.), &detail, MUTED);
+                    .text(a.min + vec2(0., heading.size.y + 10.), &detail, muted_color());
                 let w = ui.ctx.measure(tr(accept), 14., Weight::Bold).x + 42.;
                 let primary = rect(a.right() - w, a.bottom() - 44., w, 44.);
                 let secondary = rect(a.left(), primary.top(), a.width() - w - 8., 44.);

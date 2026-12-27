@@ -62,9 +62,9 @@ impl Promo {
             - (self.title.size.y + self.body.size.y + if self.wide { 6. } else { 48. }) / 2.;
         let by = y + self.title.size.y + 6.;
         ui.painter()
-            .text(vec2(x(&self.title), y), &self.title, WHITE);
+            .text(vec2(x(&self.title), y), &self.title, text_color());
         ui.painter()
-            .text(vec2(x(&self.body), by), &self.body, MUTED);
+            .text(vec2(x(&self.body), by), &self.body, muted_color());
         let pos = if self.wide {
             vec2(a.right() - self.button.x / 2. - 16., a.center().y)
         } else {
