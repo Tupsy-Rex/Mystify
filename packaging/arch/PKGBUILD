@@ -20,7 +20,7 @@ options=('!strip' '!debug')
 _appimage=Penguify-$pkgver-x86_64.AppImage
 source=("$url/releases/download/$_tag/$_appimage")
 noextract=("$_appimage")
-sha256sums=('487459ac7c003891c917a634b2a2f31622b008931e94868af8cd6c04e7a4ef8f')
+sha256sums=('f47b2087a059b52316f0b6550d85ea7c5bc03e09280d2832a7c6c9109c29d3c3')
 
 prepare() {
   chmod +x "$_appimage"
