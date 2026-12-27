@@ -1,6 +1,12 @@
 //! Which song comes next: the playing context, the queue, shuffle, repeat and autoplay.
 use super::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SmartSlot {
+    Context(usize),
+    Smart(usize),
+}
+
 /// Pure queue/context state machine, independent of audio I/O.
 pub struct QueueModel {
     pub(crate) listening: listening::Listening,
@@ -12,6 +18,10 @@ pub struct QueueModel {
     pub repeat: RepeatMode,
     pub(crate) shuffle_order: Vec<usize>,
     pub(crate) shuffle_pos: usize,
+    pub(crate) smart_tracks: Vec<Track>,
+    pub(crate) smart_order: Vec<SmartSlot>,
+    pub(crate) smart_pos: usize,
+    pub(crate) smart_current: Option<usize>,
     pub up_next: Vec<Track>,
     pub auto_advance: bool,
     pub(crate) autoplay_tracks: Vec<Track>,
@@ -40,6 +50,10 @@ impl Default for QueueModel {
             repeat: RepeatMode::Off,
             shuffle_order: Vec::new(),
             shuffle_pos: 0,
+            smart_tracks: Vec::new(),
+            smart_order: Vec::new(),
+            smart_pos: 0,
+            smart_current: None,
             up_next: Vec::new(),
             auto_advance: true,
             autoplay_tracks: Vec::new(),
@@ -109,6 +123,7 @@ impl QueueModel {
             self.context_label = label;
             self.context_tracks = tracks;
             self.context_index = idx;
+            self.smart_current = None;
             self.up_next.clear();
             self.autoplay_tracks.clear();
             self.autoplay_next = 0;
@@ -126,6 +141,22 @@ impl QueueModel {
                     // remaining unplayed tail intact.
                     let chosen = self.shuffle_order.remove(pos);
                     self.shuffle_order.insert(self.shuffle_pos, chosen);
+                }
+            }
+            if self.smart_active() {
+                if let Some(pos) = self
+                    .smart_order
+                    .iter()
+                    .position(|&slot| slot == SmartSlot::Context(idx))
+                {
+                    if pos > self.smart_pos {
+                        let next_pos = (self.smart_pos + 1).min(self.smart_order.len() - 1);
+                        self.smart_order.swap(next_pos, pos);
+                        self.smart_pos = next_pos;
+                    } else if pos < self.smart_pos {
+                        let chosen = self.smart_order.remove(pos);
+                        self.smart_order.insert(self.smart_pos, chosen);
+                    }
                 }
             }
             return;
@@ -158,6 +189,10 @@ impl QueueModel {
         self.context_uri = uri;
         self.context_index = start;
         self.up_next.clear();
+        self.smart_tracks.clear();
+        self.smart_order.clear();
+        self.smart_pos = 0;
+        self.smart_current = None;
         self.autoplay_tracks.clear();
         self.autoplay_next = 0;
         self.autoplay_current = None;
@@ -210,20 +245,181 @@ impl QueueModel {
         }
     }
 
+    pub(crate) fn smart_active(&self) -> bool {
+        self.shuffle && self.listening.mode == ShuffleMode::Smart && !self.smart_order.is_empty()
+    }
+
+    pub(crate) fn needs_smart_tracks(&self) -> bool {
+        if !self.shuffle
+            || self.listening.mode != ShuffleMode::Smart
+            || self.before_dj.is_some()
+            || self.context_tracks.is_empty()
+            || (self.context_uri.is_empty() && self.context_tracks.len() <= 1)
+        {
+            return false;
+        }
+        if self.smart_tracks.is_empty() {
+            return true;
+        }
+        let tail = self.smart_order.iter().skip(self.smart_pos + 1);
+        let mut has_smart = false;
+        let mut ctx_left = 0usize;
+        for slot in tail {
+            match slot {
+                SmartSlot::Smart(_) => has_smart = true,
+                SmartSlot::Context(_) => ctx_left += 1,
+            }
+        }
+        !has_smart && ctx_left >= 3
+    }
+
+    pub(crate) fn apply_smart_tracks(&mut self, tracks: Vec<Track>) -> usize {
+        let mut added = 0;
+        for t in tracks {
+            if t.uri.is_empty()
+                || !t.is_playable()
+                || self.is_blocked(&t)
+                || !self.seen_uris.insert(t.uri.clone())
+            {
+                continue;
+            }
+            self.smart_tracks.push(t);
+            added += 1;
+        }
+        if self.shuffle && self.listening.mode == ShuffleMode::Smart && !self.smart_tracks.is_empty() {
+            self.rebuild_smart_order();
+        }
+        added
+    }
+
+    pub(crate) fn rebuild_smart_order(&mut self) {
+        if !self.shuffle
+            || self.listening.mode != ShuffleMode::Smart
+            || self.smart_tracks.is_empty()
+            || self.context_tracks.is_empty()
+        {
+            return;
+        }
+        if self.shuffle_order.len() != self.context_tracks.len() {
+            self.reset_shuffle(self.context_index);
+        }
+        if !self.smart_order.is_empty() && self.smart_pos < self.smart_order.len() {
+            self.smart_order.truncate(self.smart_pos + 1);
+        } else {
+            let current = self
+                .smart_current
+                .map(SmartSlot::Smart)
+                .unwrap_or(SmartSlot::Context(self.context_index));
+            self.smart_order = vec![current];
+            self.smart_pos = 0;
+        }
+        let mut used_ctx = HashSet::new();
+        let mut used_smart = HashSet::new();
+        for &slot in &self.smart_order {
+            match slot {
+                SmartSlot::Context(i) => {
+                    used_ctx.insert(i);
+                }
+                SmartSlot::Smart(i) => {
+                    used_smart.insert(i);
+                }
+            }
+        }
+        let remaining_ctx: Vec<usize> = self
+            .shuffle_order
+            .iter()
+            .skip(self.shuffle_pos + 1)
+            .copied()
+            .filter(|i| *i < self.context_tracks.len() && !used_ctx.contains(i))
+            .collect();
+        let unused_smart: Vec<usize> = (0..self.smart_tracks.len())
+            .filter(|i| {
+                !used_smart.contains(i)
+                    && self
+                        .smart_tracks
+                        .get(*i)
+                        .is_some_and(|t| t.is_playable() && !self.is_blocked(t))
+            })
+            .collect();
+        if remaining_ctx.is_empty() {
+            for s_idx in unused_smart.into_iter().take(3) {
+                self.smart_order.push(SmartSlot::Smart(s_idx));
+            }
+            return;
+        }
+        let target_smart = ((remaining_ctx.len() + 2) / 3)
+            .max(1)
+            .min(unused_smart.len());
+        let first_gap = if remaining_ctx.len() == 1 { 1 } else { 2 };
+        let mut ctx_since = 0usize;
+        let mut smart_i = 0usize;
+        for c_idx in remaining_ctx {
+            self.smart_order.push(SmartSlot::Context(c_idx));
+            ctx_since += 1;
+            let gap = if smart_i == 0 { first_gap } else { 3 };
+            if smart_i < target_smart && ctx_since >= gap {
+                self.smart_order.push(SmartSlot::Smart(unused_smart[smart_i]));
+                smart_i += 1;
+                ctx_since = 0;
+            }
+        }
+        while smart_i < target_smart {
+            self.smart_order.push(SmartSlot::Smart(unused_smart[smart_i]));
+            smart_i += 1;
+        }
+    }
+
+    pub fn remove_smart_upcoming(&mut self, s_idx: usize) -> bool {
+        if self.smart_current == Some(s_idx) {
+            return false;
+        }
+        let pos = self
+            .smart_order
+            .iter()
+            .enumerate()
+            .skip(self.smart_pos + 1)
+            .find(|(_, slot)| **slot == SmartSlot::Smart(s_idx))
+            .map(|(p, _)| p)
+            .or_else(|| {
+                self.smart_order
+                    .iter()
+                    .position(|slot| *slot == SmartSlot::Smart(s_idx))
+            });
+        let Some(pos) = pos else {
+            return false;
+        };
+        self.smart_order.remove(pos);
+        if pos < self.smart_pos {
+            self.smart_pos -= 1;
+        }
+        self.smart_pos = self.smart_pos.min(self.smart_order.len().saturating_sub(1));
+        true
+    }
+
     /// Reorder only the unplayed tail. Include the current context song as the
     /// fixed first element so Balanced can avoid immediately repeating its artist.
     pub(crate) fn set_shuffle_mode(&mut self, mode: ShuffleMode) {
         self.listening.mode = mode;
+        if mode != ShuffleMode::Smart {
+            self.smart_order.clear();
+            self.smart_pos = 0;
+            self.smart_current = None;
+        }
         if !self.shuffle { return; }
         if self.shuffle_order.len() != self.context_tracks.len() {
             self.reset_shuffle(self.context_index);
         } else {
             self.listening.reorder(&self.context_tracks, &mut self.shuffle_order[self.shuffle_pos..]);
         }
+        if mode == ShuffleMode::Smart && !self.smart_tracks.is_empty() {
+            self.rebuild_smart_order();
+        }
     }
 
     pub(crate) fn current_ref(&self) -> Option<&Track> {
-        self.autoplay_current.and_then(|i| self.autoplay_tracks.get(i))
+        self.autoplay_current
+            .and_then(|i| self.autoplay_tracks.get(i))
+            .or_else(|| self.smart_current.and_then(|i| self.smart_tracks.get(i)))
             .or_else(|| self.context_tracks.get(self.context_index))
     }
 
@@ -238,6 +434,13 @@ impl QueueModel {
         }
         self.shuffle = on;
         self.reset_shuffle(self.context_index);
+        if !on {
+            self.smart_order.clear();
+            self.smart_pos = 0;
+            self.smart_current = None;
+        } else if self.listening.mode == ShuffleMode::Smart && !self.smart_tracks.is_empty() {
+            self.rebuild_smart_order();
+        }
     }
 
     pub fn toggle_shuffle(&mut self) {
@@ -298,6 +501,72 @@ impl QueueModel {
                 return Some(track);
             }
         }
+        if self.smart_active() {
+            for pos in (self.smart_pos + 1)..self.smart_order.len() {
+                match self.smart_order[pos] {
+                    SmartSlot::Context(idx) => {
+                        if let Some(track) = self.context_tracks.get(idx) {
+                            if track.is_playable()
+                                && !self.is_blocked(track)
+                                && !(self.skip_dj_speech && track.narration.is_some())
+                            {
+                                self.smart_pos = pos;
+                                self.smart_current = None;
+                                self.autoplay_current = None;
+                                self.context_index = idx;
+                                if let Some(sp) = self.shuffle_order.iter().position(|&i| i == idx) {
+                                    self.shuffle_pos = sp;
+                                }
+                                self.listening.manual = false;
+                                return Some(track.clone());
+                            }
+                        }
+                    }
+                    SmartSlot::Smart(s_idx) => {
+                        if let Some(track) = self.smart_tracks.get(s_idx) {
+                            if track.is_playable() && !self.is_blocked(track) {
+                                self.smart_pos = pos;
+                                self.smart_current = Some(s_idx);
+                                self.autoplay_current = None;
+                                self.listening.manual = false;
+                                return Some(track.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            if self.repeat == RepeatMode::Context && !self.context_tracks.is_empty() {
+                let len = self.context_tracks.len();
+                let start = (time_seed(2) as usize) % len;
+                self.reset_shuffle(start);
+                self.context_index = start;
+                self.smart_current = None;
+                self.autoplay_current = None;
+                self.smart_order.clear();
+                self.smart_pos = 0;
+                self.rebuild_smart_order();
+                self.listening.manual = false;
+                if let Some(track) = self.context_tracks.get(start) {
+                    if track.is_playable() && !self.is_blocked(track) {
+                        return Some(track.clone());
+                    }
+                }
+                return self.next_track(auto);
+            }
+            while self.autoplay_next < self.autoplay_tracks.len() {
+                let idx = self.autoplay_next;
+                self.autoplay_next += 1;
+                if let Some(track) = self.autoplay_tracks.get(idx).cloned() {
+                    if track.is_playable() && !self.is_blocked(&track) {
+                        self.smart_current = None;
+                        self.autoplay_current = Some(idx);
+                        self.listening.manual = false;
+                        return Some(track);
+                    }
+                }
+            }
+            return None;
+        }
         let len = self.context_tracks.len();
         for _ in 0..len.max(1) {
             let Some(idx) = self.next_context_index(auto) else {
@@ -338,6 +607,20 @@ impl QueueModel {
         }
         let len = self.context_tracks.len();
         let wraps = self.repeat == RepeatMode::Context;
+        if self.smart_active() {
+            let next = self.smart_order.iter().skip(self.smart_pos + 1).find_map(|&slot| match slot {
+                SmartSlot::Context(i) => self
+                    .context_tracks
+                    .get(i)
+                    .filter(plays)
+                    .filter(|t| !(self.skip_dj_speech && t.narration.is_some())),
+                SmartSlot::Smart(i) => self.smart_tracks.get(i).filter(plays),
+            });
+            if next.is_none() && wraps {
+                return None;
+            }
+            return next.or_else(|| self.autoplay_tracks.iter().skip(self.autoplay_next).find(plays));
+        }
         let song = |i: usize| {
             self.context_tracks.get(i).filter(plays).filter(|t| !(self.skip_dj_speech && t.narration.is_some()))
         };
@@ -427,6 +710,34 @@ impl QueueModel {
                 }
             }
         }
+        if self.smart_active() {
+            while self.smart_pos > 0 {
+                self.smart_pos -= 1;
+                match self.smart_order[self.smart_pos] {
+                    SmartSlot::Context(idx) => {
+                        if let Some(t) = self.context_tracks.get(idx) {
+                            if t.is_playable() && !self.is_blocked(t) {
+                                self.smart_current = None;
+                                self.context_index = idx;
+                                if let Some(sp) = self.shuffle_order.iter().position(|&i| i == idx) {
+                                    self.shuffle_pos = sp;
+                                }
+                                return Some(t.clone());
+                            }
+                        }
+                    }
+                    SmartSlot::Smart(s_idx) => {
+                        if let Some(t) = self.smart_tracks.get(s_idx) {
+                            if t.is_playable() && !self.is_blocked(t) {
+                                self.smart_current = Some(s_idx);
+                                return Some(t.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            return None;
+        }
         if self.shuffle {
             if self.shuffle_order.len() != len {
                 self.reset_shuffle(self.context_index.min(len - 1));
@@ -479,6 +790,7 @@ impl QueueModel {
         self.listening.manual = false;
         let track = self.context_tracks.get(idx)?.clone();
         self.context_index = idx;
+        self.smart_current = None;
         self.autoplay_current = None;
         if self.shuffle {
             if self.shuffle_order.len() == self.context_tracks.len() {
@@ -489,10 +801,29 @@ impl QueueModel {
                         let chosen = self.shuffle_order.remove(pos);
                         self.shuffle_order.insert(self.shuffle_pos, chosen);
                     }
+                    if self.smart_active() {
+                        if let Some(spos) = self
+                            .smart_order
+                            .iter()
+                            .position(|&s| s == SmartSlot::Context(idx))
+                        {
+                            if spos > self.smart_pos {
+                                self.smart_pos = spos;
+                            } else if spos < self.smart_pos {
+                                let chosen = self.smart_order.remove(spos);
+                                self.smart_order.insert(self.smart_pos, chosen);
+                            }
+                        }
+                    }
                     return Some(track);
                 }
             }
             self.reset_shuffle(idx);
+            if self.listening.mode == ShuffleMode::Smart && !self.smart_tracks.is_empty() {
+                self.smart_order.clear();
+                self.smart_pos = 0;
+                self.rebuild_smart_order();
+            }
         }
         Some(track)
     }
@@ -518,6 +849,32 @@ impl QueueModel {
     pub(crate) fn upcoming_refs(&self) -> impl Iterator<Item = (UpcomingSource, &Track)> {
         let manual = self.up_next.iter().enumerate().map(|(i, t)| (UpcomingSource::UserQueue(i), t));
         let len = self.context_tracks.len();
+        let smart_on = self.smart_active();
+        let smart_len = self.smart_order.len();
+        let smart_start = self.smart_pos + 1;
+        let smart_wrap = if smart_on && self.repeat == RepeatMode::Context {
+            smart_start.min(smart_len)
+        } else {
+            0
+        };
+        let smart = smart_on
+            .then(|| {
+                (smart_start..smart_len).chain(0..smart_wrap).filter_map(move |pos| {
+                    match self.smart_order[pos] {
+                        SmartSlot::Context(index) => {
+                            let track = self.context_tracks.get(index)?;
+                            if self.skip_dj_speech && track.narration.is_some() { return None; }
+                            Some((UpcomingSource::Context(index), track))
+                        }
+                        SmartSlot::Smart(index) => {
+                            let track = self.smart_tracks.get(index)?;
+                            Some((UpcomingSource::SmartShuffle(index), track))
+                        }
+                    }
+                })
+            })
+            .into_iter()
+            .flatten();
         let shuffled = self.shuffle && self.shuffle_order.len() == len;
         let start = if shuffled { self.shuffle_pos } else { self.context_index } + 1;
         let wrap = match (self.repeat, shuffled) {
@@ -525,15 +882,20 @@ impl QueueModel {
             (RepeatMode::Context, false) => start.min(len),
             _ => 0,
         };
-        let context = (start..len).chain(0..wrap).filter_map(move |pos| {
-            let index = if shuffled { self.shuffle_order[pos] } else { pos };
-            let track = self.context_tracks.get(index)?;
-            if self.skip_dj_speech && track.narration.is_some() { return None; }
-            Some((UpcomingSource::Context(index), track))
-        });
+        let context = (!smart_on)
+            .then(|| {
+                (start..len).chain(0..wrap).filter_map(move |pos| {
+                    let index = if shuffled { self.shuffle_order[pos] } else { pos };
+                    let track = self.context_tracks.get(index)?;
+                    if self.skip_dj_speech && track.narration.is_some() { return None; }
+                    Some((UpcomingSource::Context(index), track))
+                })
+            })
+            .into_iter()
+            .flatten();
         let tail = if len > 0 && self.repeat != RepeatMode::Context { self.autoplay_tracks.len() } else { 0 };
         let autoplay = (self.autoplay_next..tail).map(|i| (UpcomingSource::Autoplay(i), &self.autoplay_tracks[i]));
-        manual.chain(context).chain(autoplay).filter(|(_, t)| !self.is_blocked(t))
+        manual.chain(smart).chain(context).chain(autoplay).filter(|(_, t)| !self.is_blocked(t))
     }
 
     /// Reorders an item inside the current upcoming snapshot. Tracks can move
@@ -553,6 +915,33 @@ impl QueueModel {
                 }
                 let track = self.up_next.remove(fi);
                 self.up_next.insert(ti, track);
+                true
+            }
+            (a, b)
+                if self.smart_active()
+                    && matches!(a, UpcomingSource::Context(_) | UpcomingSource::SmartShuffle(_))
+                    && matches!(b, UpcomingSource::Context(_) | UpcomingSource::SmartShuffle(_)) =>
+            {
+                let to_slot = |s| match s {
+                    UpcomingSource::Context(i) => SmartSlot::Context(i),
+                    UpcomingSource::SmartShuffle(i) => SmartSlot::Smart(i),
+                    _ => unreachable!(),
+                };
+                let (fs, ts) = (to_slot(a), to_slot(b));
+                if fs == ts {
+                    return false;
+                }
+                let Some(fp) = self.smart_order.iter().position(|x| *x == fs) else {
+                    return false;
+                };
+                let Some(tp) = self.smart_order.iter().position(|x| *x == ts) else {
+                    return false;
+                };
+                if fp <= self.smart_pos || tp <= self.smart_pos {
+                    return false;
+                }
+                let slot = self.smart_order.remove(fp);
+                self.smart_order.insert(tp, slot);
                 true
             }
             (UpcomingSource::Context(fi), UpcomingSource::Context(ti)) => {
@@ -630,7 +1019,7 @@ impl QueueModel {
     /// Removes one upcoming context track without disturbing the current track.
     pub fn remove_context_upcoming(&mut self, index: usize) -> bool {
         if index >= self.context_tracks.len()
-            || (self.autoplay_current.is_none() && index == self.context_index)
+            || (self.autoplay_current.is_none() && self.smart_current.is_none() && index == self.context_index)
         {
             return false;
         }
@@ -656,19 +1045,46 @@ impl QueueModel {
                 self.shuffle_pos = 0;
             }
         }
+        if !self.smart_order.is_empty() {
+            if let Some(pos) = self
+                .smart_order
+                .iter()
+                .position(|&s| s == SmartSlot::Context(index))
+            {
+                self.smart_order.remove(pos);
+                if pos < self.smart_pos {
+                    self.smart_pos -= 1;
+                }
+            }
+            for slot in &mut self.smart_order {
+                if let SmartSlot::Context(i) = slot {
+                    if *i > index {
+                        *i -= 1;
+                    }
+                }
+            }
+            self.smart_pos = self.smart_pos.min(self.smart_order.len().saturating_sub(1));
+        }
         true
     }
 
     /// Removes all upcoming context tracks, leaving only the current track in the context.
     pub fn clear_context_upcoming(&mut self) -> bool {
-        if self.context_tracks.len() <= 1 || self.context_index >= self.context_tracks.len() {
+        if (self.context_tracks.len() <= 1 && self.smart_order.is_empty())
+            || self.context_index >= self.context_tracks.len()
+        {
             return false;
         }
-        let current = self.context_tracks.swap_remove(self.context_index);
-        self.context_tracks.clear();
-        self.context_tracks.push(current);
-        self.context_index = 0;
-        self.reset_shuffle(0);
+        if self.context_tracks.len() > 1 {
+            let current = self.context_tracks.swap_remove(self.context_index);
+            self.context_tracks.clear();
+            self.context_tracks.push(current);
+            self.context_index = 0;
+            self.reset_shuffle(0);
+        }
+        self.smart_order.clear();
+        self.smart_pos = 0;
+        self.smart_current = None;
         true
     }
 
@@ -710,6 +1126,22 @@ impl QueueModel {
                 }
             }
             UpcomingSource::Context(idx) => self.play_context_index(idx),
+            UpcomingSource::SmartShuffle(s_idx) => {
+                if s_idx >= self.smart_tracks.len() {
+                    return None;
+                }
+                if let Some(pos) = self
+                    .smart_order
+                    .iter()
+                    .position(|&s| s == SmartSlot::Smart(s_idx))
+                {
+                    self.smart_pos = pos;
+                }
+                self.smart_current = Some(s_idx);
+                self.autoplay_current = None;
+                self.listening.manual = false;
+                self.smart_tracks.get(s_idx).cloned()
+            }
             UpcomingSource::Autoplay(idx) => {
                 if idx >= self.autoplay_tracks.len() {
                     return None;

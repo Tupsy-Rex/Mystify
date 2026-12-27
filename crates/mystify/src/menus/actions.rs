@@ -106,7 +106,7 @@ impl Desk {
                 if self.remote_target().is_some() {
                     ctx.toast(Some(Icon::Info), tr("Shuffle style applies on this computer."));
                 } else if !self.audio.shuffle {
-                    ctx.toast(Some(Icon::Shuffle), tr("Style saved. Click Shuffle to turn it on."));
+                    ctx.toast(Some(Self::shuffle_style_icon(mode)), tr("Style saved. Click Shuffle to turn it on."));
                 }
             }
             Do::Snooze(days) => {

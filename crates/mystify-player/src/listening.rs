@@ -13,6 +13,7 @@ pub enum ShuffleMode {
     Random,
     Balanced,
     Fresh,
+    Smart,
 }
 
 #[derive(Default)]
@@ -36,6 +37,8 @@ struct Played {
     track: Track,
     index: usize,
     manual: bool,
+    smart_current: Option<usize>,
+    smart_pos: usize,
     autoplay_current: Option<usize>,
     autoplay_next: usize,
 }
@@ -90,7 +93,7 @@ impl Listening {
         shuffle_with_seed(&mut order[1..], seed);
         match self.mode {
             ShuffleMode::Random => {}
-            ShuffleMode::Balanced => balance(tracks, order),
+            ShuffleMode::Balanced | ShuffleMode::Smart => balance(tracks, order),
             ShuffleMode::Fresh if !self.recent.is_empty() => {
                 // Partition in one pass. Most songs in a large library have no
                 // recent play and keep their random order without a full sort.
@@ -186,7 +189,7 @@ impl QueueModel {
     }
 
     pub(super) fn from_context(&self) -> bool {
-        !self.listening.manual && self.autoplay_current.is_none()
+        !self.listening.manual && self.autoplay_current.is_none() && self.smart_current.is_none()
     }
 
     /// Only successful output starts and blend handovers belong in Previous.
@@ -209,6 +212,8 @@ impl QueueModel {
             track: track.clone(),
             index: self.context_index,
             manual: history.manual,
+            smart_current: self.smart_current,
+            smart_pos: self.smart_pos,
             autoplay_current: self.autoplay_current,
             autoplay_next: self.autoplay_next,
         };
@@ -217,6 +222,7 @@ impl QueueModel {
             if previous.track.uri != track.uri
                 || previous.index != self.context_index
                 || previous.manual != history.manual
+                || previous.smart_current != self.smart_current
                 || previous.autoplay_current != self.autoplay_current
             {
                 history.played.push_front(previous);
@@ -288,6 +294,10 @@ impl QueueModel {
                     .iter()
                     .position(|&i| i == entry.index)
                     .unwrap_or(0);
+            }
+            self.smart_current = entry.smart_current;
+            if self.smart_active() {
+                self.smart_pos = entry.smart_pos.min(self.smart_order.len().saturating_sub(1));
             }
             self.autoplay_current = entry.autoplay_current;
             self.autoplay_next = entry.autoplay_next;
@@ -409,6 +419,10 @@ struct QueueSnapshot {
     context_index: usize,
     shuffle_order: Vec<usize>,
     shuffle_pos: usize,
+    smart_tracks: Vec<Track>,
+    smart_order: Vec<queue::SmartSlot>,
+    smart_pos: usize,
+    smart_current: Option<usize>,
     autoplay_tracks: Vec<Track>,
     autoplay_next: usize,
     autoplay_current: Option<usize>,
@@ -422,6 +436,10 @@ impl QueueSnapshot {
             context_index: q.context_index,
             shuffle_order: q.shuffle_order.clone(),
             shuffle_pos: q.shuffle_pos,
+            smart_tracks: q.smart_tracks.clone(),
+            smart_order: q.smart_order.clone(),
+            smart_pos: q.smart_pos,
+            smart_current: q.smart_current,
             autoplay_tracks: q.autoplay_tracks.clone(),
             autoplay_next: q.autoplay_next,
             autoplay_current: q.autoplay_current,
@@ -434,6 +452,10 @@ impl QueueSnapshot {
         q.context_index = self.context_index;
         q.shuffle_order = self.shuffle_order;
         q.shuffle_pos = self.shuffle_pos;
+        q.smart_tracks = self.smart_tracks;
+        q.smart_order = self.smart_order;
+        q.smart_pos = self.smart_pos;
+        q.smart_current = self.smart_current;
         q.autoplay_tracks = self.autoplay_tracks;
         q.autoplay_next = self.autoplay_next;
         q.autoplay_current = self.autoplay_current;
@@ -695,6 +717,8 @@ impl Engine {
             .extend(q.autoplay_tracks.iter().map(|t| t.uri.clone()));
         self.autoplay = None;
         self.autoplay_suppress = None;
+        self.smart_shuffle = None;
+        self.smart_suppress = None;
         self.pending = Some(saved.info.track);
         self.pending_auto = false;
         self.pending_seek = Some(saved.info.position_ms);
@@ -722,6 +746,14 @@ impl Engine {
             UpcomingSource::Context(i) => {
                 let snap = QueueSnapshot::capture(&self.queue);
                 if self.queue.remove_context_upcoming(i) {
+                    self.sessions.undo = Some(Undo::Queue(snap));
+                    self.sync_queue_state();
+                    self.publish();
+                }
+            }
+            UpcomingSource::SmartShuffle(i) => {
+                let snap = QueueSnapshot::capture(&self.queue);
+                if self.queue.remove_smart_upcoming(i) {
                     self.sessions.undo = Some(Undo::Queue(snap));
                     self.sync_queue_state();
                     self.publish();
@@ -1404,5 +1436,111 @@ mod tests {
         e.apply_meta_command(AddToQueue(gone.clone()));
         e.apply_meta_command(PlayNext(gone));
         assert!(e.queue.up_next.is_empty());
+    }
+
+    #[test]
+    fn smart_shuffle_interleaves_dedups_and_supports_queue_operations() {
+        let (mut e, _) = engine();
+        let tracks: Vec<_> = (0..6).map(|i| track(&format!("ctx{i}"))).collect();
+        e.apply_meta_command(PlayContext {
+            label: "mix".into(),
+            uri: "spotify:playlist:mix".into(),
+            tracks,
+            start: 0,
+        });
+        e.state.now_playing = e.queue.current_track();
+        e.apply_meta_command(SetShuffle(true));
+        e.apply_meta_command(SetShuffleMode(ShuffleMode::Smart));
+
+        // Duplicate context URI and unplayable URI should be ignored.
+        let mut unplayable = track("bad");
+        unplayable.playable = false;
+        let recs = vec![
+            track("ctx1"),
+            unplayable,
+            track("rec0"),
+            track("rec1"),
+            track("rec2"),
+        ];
+        assert_eq!(e.queue.apply_smart_tracks(recs), 3);
+        e.sync_queue_state();
+
+        let sources: Vec<_> = e.state.upcoming.iter().map(|u| u.source).collect();
+        // 5 remaining context tracks + 2 smart recommendations (after 2 ctx, then after 3 ctx).
+        assert_eq!(sources.len(), 7);
+        assert!(matches!(sources[0], UpcomingSource::Context(_)));
+        assert!(matches!(sources[1], UpcomingSource::Context(_)));
+        assert!(matches!(sources[2], UpcomingSource::SmartShuffle(0)));
+        assert!(matches!(sources[3], UpcomingSource::Context(_)));
+        assert!(matches!(sources[4], UpcomingSource::Context(_)));
+        assert!(matches!(sources[5], UpcomingSource::Context(_)));
+        assert!(matches!(sources[6], UpcomingSource::SmartShuffle(1)));
+
+        // peek_next matches next_track, and previous_track walks back across smart tracks.
+        let first_expected = e.queue.peek_next().unwrap().uri.clone();
+        let first = e.queue.next_track(true).unwrap();
+        assert_eq!(first.uri, first_expected);
+        let _second = e.queue.next_track(true).unwrap();
+        let smart = e.queue.next_track(true).unwrap();
+        assert_eq!(smart.title, "rec0");
+        assert!(!e.queue.from_context());
+        assert_eq!(e.queue.current_track().unwrap().title, "rec0");
+        let back = e.queue.previous_track().unwrap();
+        assert!(back.title.starts_with("ctx"));
+        assert!(e.queue.from_context());
+
+        // Moving upcoming smart recommendation later and back earlier works.
+        assert!(matches!(e.queue.upcoming(10)[0].source, UpcomingSource::SmartShuffle(0)));
+        assert!(e.queue.move_upcoming(0, 1));
+        assert!(matches!(e.queue.upcoming(10)[1].source, UpcomingSource::SmartShuffle(0)));
+        assert!(e.queue.move_upcoming(1, 0));
+        assert!(matches!(e.queue.upcoming(10)[0].source, UpcomingSource::SmartShuffle(0)));
+
+        // Removing an upcoming smart recommendation drops only that entry.
+        assert!(e.queue.remove_smart_upcoming(0));
+        assert!(!e.queue.upcoming(10).iter().any(|u| u.track.title == "rec0"));
+
+        // Removing a context track adjusts smart_order indices without breaking.
+        let before_ctx_count = e.queue.context_tracks.len();
+        let victim = e
+            .queue
+            .upcoming(10)
+            .into_iter()
+            .find_map(|u| match u.source {
+                UpcomingSource::Context(i) => Some(i),
+                _ => None,
+            })
+            .unwrap();
+        assert!(e.queue.remove_context_upcoming(victim));
+        assert_eq!(e.queue.context_tracks.len(), before_ctx_count - 1);
+
+        // Selecting a smart recommendation directly plays it.
+        let picked = e.queue.select_source(UpcomingSource::SmartShuffle(1)).unwrap();
+        assert_eq!(picked.title, "rec1");
+        assert_eq!(e.queue.smart_current, Some(1));
+
+        // Switching away from Smart clears smart_order without reallocating shuffle_order.
+        let storage = e.queue.shuffle_order.as_ptr();
+        e.apply_meta_command(SetShuffleMode(ShuffleMode::Balanced));
+        assert_eq!(e.queue.shuffle_order.as_ptr(), storage);
+        assert!(e.queue.smart_order.is_empty());
+        assert!(e.queue.smart_current.is_none());
+
+        // Switching back re-applies cached smart_tracks cleanly, and disabling shuffle hides them.
+        e.apply_meta_command(SetShuffleMode(ShuffleMode::Smart));
+        assert!(!e.queue.smart_order.is_empty());
+        e.apply_meta_command(SetShuffle(false));
+        assert!(e.queue.smart_order.is_empty());
+        e.apply_meta_command(SetShuffle(true));
+        assert!(!e.queue.smart_order.is_empty());
+
+        // RepeatMode::Context wraps after finishing smart_order.
+        e.queue.repeat = RepeatMode::Context;
+        while e.queue.smart_pos + 1 < e.queue.smart_order.len() {
+            assert!(e.queue.next_track(true).is_some());
+        }
+        assert!(e.queue.peek_next().is_none());
+        assert!(e.queue.next_track(true).is_some());
+        assert!(!e.queue.smart_order.is_empty());
     }
 }

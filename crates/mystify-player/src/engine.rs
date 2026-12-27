@@ -50,6 +50,8 @@ pub(crate) struct Engine {
     pub(crate) stop_requested: bool,
     pub(crate) autoplay: Option<AutoplayJob>,
     pub(crate) autoplay_suppress: Option<(String, String)>,
+    pub(crate) smart_shuffle: Option<AutoplayJob>,
+    pub(crate) smart_suppress: Option<(String, String)>,
     pub(crate) eq: Arc<EqShared>,
     /// The pending track was chosen by playback finishing, not by a user action.
     pub(crate) pending_auto: bool,
@@ -96,6 +98,8 @@ impl Engine {
             stop_requested: false,
             autoplay: None,
             autoplay_suppress: None,
+            smart_shuffle: None,
+            smart_suppress: None,
             eq,
             pending_auto: false,
             auto_skips: 0,
@@ -188,6 +192,89 @@ impl Engine {
             Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
                 self.autoplay = None;
                 self.autoplay_suppress = Some(key);
+            }
+            Err(TryRecvError::Empty) => {}
+        }
+    }
+
+    pub(crate) fn smart_shuffle_seed(&self) -> Option<(String, String)> {
+        let context = &self.queue.context_uri;
+        if context.is_empty()
+            || !context.starts_with("spotify:")
+            || mystify_core::local_files::is_local_uri(context)
+        {
+            return None;
+        }
+        let context = if context == catalog::COLLECTION_TRACKS_URI {
+            catalog::LIKED_SONGS_URI.to_string()
+        } else {
+            context.clone()
+        };
+        let seed = self
+            .state
+            .now_playing
+            .as_ref()
+            .filter(|t| t.uri.starts_with("spotify:track:"))
+            .map(|t| t.uri.clone())
+            .or_else(|| {
+                self.queue
+                    .context_tracks
+                    .iter()
+                    .find(|t| t.is_playable() && t.uri.starts_with("spotify:track:"))
+                    .map(|t| t.uri.clone())
+            })?;
+        Some((context, seed))
+    }
+
+    pub(crate) fn maybe_prefetch_smart_shuffle(&mut self) {
+        if !self.queue.needs_smart_tracks() {
+            return;
+        }
+        let Some((context, recent)) = self.smart_shuffle_seed() else {
+            return;
+        };
+        let key = (context.clone(), recent.clone());
+        if self.smart_suppress.as_ref() == Some(&key) {
+            return;
+        }
+        if self.smart_shuffle.as_ref().is_some_and(|j| j.key == key) {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let (sp, api) = (self.loader.sp.clone(), self.loader.api.clone());
+        self.loader.spawn(async move {
+            let res = catalog::load_autoplay(&sp, &api, &context, &recent)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+        self.smart_shuffle = Some(AutoplayJob { key, rx });
+    }
+
+    pub(crate) fn absorb_smart_shuffle(&mut self) {
+        let fetched = match self.smart_shuffle.as_ref() {
+            Some(job) => Some((job.key.clone(), job.rx.try_recv())),
+            None => None,
+        };
+        let Some((key, res)) = fetched else {
+            return;
+        };
+        match res {
+            Ok(Ok(tracks)) => {
+                self.smart_shuffle = None;
+                if self.queue.apply_smart_tracks(tracks) > 0 {
+                    self.sync_queue_state();
+                    self.publish();
+                    if self.state.playing && self.queue.auto_advance {
+                        self.prefetch_next();
+                    }
+                } else {
+                    self.smart_suppress = Some(key);
+                }
+            }
+            Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
+                self.smart_shuffle = None;
+                self.smart_suppress = Some(key);
             }
             Err(TryRecvError::Empty) => {}
         }
@@ -1002,6 +1089,11 @@ impl Engine {
             PlayerCommand::SetShuffleMode(mode) => {
                 if mode != self.queue.listening.mode {
                     self.queue.set_shuffle_mode(mode);
+                    if mode == ShuffleMode::Smart {
+                        self.maybe_prefetch_smart_shuffle();
+                    } else {
+                        self.smart_shuffle = None;
+                    }
                     if self.queue.shuffle {
                         self.sync_queue_state();
                         self.publish();
@@ -1050,12 +1142,22 @@ impl Engine {
             }
             PlayerCommand::ToggleShuffle => {
                 self.queue.toggle_shuffle();
+                if self.queue.shuffle {
+                    self.maybe_prefetch_smart_shuffle();
+                } else {
+                    self.smart_shuffle = None;
+                }
                 self.sessions.save(&self.queue);
                 self.sync_queue_state();
                 self.publish();
             }
             PlayerCommand::SetShuffle(on) => {
                 self.queue.set_shuffle(on);
+                if self.queue.shuffle {
+                    self.maybe_prefetch_smart_shuffle();
+                } else {
+                    self.smart_shuffle = None;
+                }
                 self.sessions.save(&self.queue);
                 self.sync_queue_state();
                 self.publish();
@@ -1129,6 +1231,9 @@ impl Engine {
                 self.queue.set_context(label, uri, tracks, start);
                 self.autoplay = None;
                 self.autoplay_suppress = None;
+                self.smart_shuffle = None;
+                self.smart_suppress = None;
+                self.maybe_prefetch_smart_shuffle();
                 self.auto_skips = 0;
                 self.pending_auto = false;
                 self.sync_queue_state();
@@ -1145,6 +1250,8 @@ impl Engine {
                 self.queue.set_single(t.clone());
                 self.autoplay = None;
                 self.autoplay_suppress = None;
+                self.smart_shuffle = None;
+                self.smart_suppress = None;
                 self.auto_skips = 0;
                 self.pending_auto = false;
                 self.sync_queue_state();
@@ -1197,6 +1304,8 @@ impl Engine {
                 self.pending = None;
                 self.pending_seek = None;
                 self.autoplay = None;
+                self.smart_shuffle = None;
+                self.smart_suppress = None;
                 self.stop_requested = true;
                 self.state.ab_repeat_available = false;
                 self.state.ab_repeat.clear();
@@ -1255,6 +1364,8 @@ impl Engine {
                 self.queue.up_next.clear();
                 self.autoplay = None;
                 self.autoplay_suppress = None;
+                self.smart_shuffle = None;
+                self.smart_suppress = None;
                 self.auto_skips = 0;
                 self.pending_auto = false;
                 self.state.volume = volume.clamp(0.0, 1.5);
@@ -1457,6 +1568,8 @@ impl Engine {
             }
             self.absorb_autoplay();
             self.maybe_prefetch_autoplay();
+            self.absorb_smart_shuffle();
+            self.maybe_prefetch_smart_shuffle();
             let Some(player) = self.player.as_ref() else {
                 return;
             };
@@ -1675,7 +1788,8 @@ impl Engine {
         loop {
             // Wait for work while idle.
             if self.player.is_none() && self.pending.is_none() {
-                let command = if self.preview_tick() {
+                self.absorb_smart_shuffle();
+                let command = if self.preview_tick() || self.smart_shuffle.is_some() {
                     match self.rx.recv_timeout(Duration::from_millis(20)) {
                         Ok(cmd) => cmd,
                         Err(mpsc::RecvTimeoutError::Timeout) => continue,

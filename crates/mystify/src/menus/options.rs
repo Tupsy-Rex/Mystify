@@ -39,11 +39,16 @@ impl Desk {
             ShuffleStyle => {
                 use mystify_player::ShuffleMode;
                 for (mode, label) in Self::shuffle_choices() {
-                    let icon = if mode == self.shuffle_mode() { Icon::Check } else { Icon::Shuffle };
+                    let icon = if mode == self.shuffle_mode() {
+                        Icon::Check
+                    } else {
+                        Self::shuffle_style_icon(mode)
+                    };
                     let hint = match mode {
                         ShuffleMode::Random => tr("Any order"),
                         ShuffleMode::Balanced => tr("Space out artists"),
                         ShuffleMode::Fresh => tr("Less recent first"),
+                        ShuffleMode::Smart => tr("Mix in recommendations"),
                     };
                     list.push(Entry::new(icon, label, Do::ShuffleMode(mode)).hint(hint));
                 }

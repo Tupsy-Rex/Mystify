@@ -721,12 +721,21 @@ impl Desk {
         })
     }
     fn shuffle_button(&mut self, ui: &mut Ui, key: impl Hash, b: Rect) -> bool {
+        use mystify_player::ShuffleMode;
         self.v.right_targets.push((b, Menu::ShuffleStyle));
-        icon_hover(ui, key, b, Icon::Shuffle, tr("Shuffle"), self.audio.shuffle, |ui, r| {
+        let mode = self.shuffle_mode();
+        let glyph = Self::shuffle_style_icon(mode);
+        let tip = match mode {
+            ShuffleMode::Random => tr("Shuffle · Right-click to choose a style"),
+            ShuffleMode::Balanced => tr("Balanced shuffle · Right-click to choose a style"),
+            ShuffleMode::Fresh => tr("Fresh shuffle · Right-click to choose a style"),
+            ShuffleMode::Smart => tr("Smart shuffle · Right-click to choose a style"),
+        };
+        icon_hover(ui, key, b, glyph, tr("Shuffle"), self.audio.shuffle, |ui, r| {
             if r.secondary_clicked {
                 self.popup(ui.ctx, Menu::ShuffleStyle);
             } else {
-                tooltip(ui.ctx, r.id, b, tr("Shuffle · Right-click to choose a style"));
+                tooltip(ui.ctx, r.id, b, tip);
             }
         })
     }
@@ -842,6 +851,7 @@ impl Desk {
     fn tool_label(&self, tool: BarTool) -> (Icon, &'static str) {
         match tool {
             BarTool::Full if self.v.fullscreen => (Icon::ArrowsOut, "Leave full screen"),
+            BarTool::Shuffle => (Self::shuffle_style_icon(self.shuffle_mode()), "Shuffle"),
             BarTool::Repeat if self.audio.repeat == RepeatMode::Track => (Icon::RepeatOne, "Repeat this song"),
             _ => {
                 let (glyph, name, _) = tool.info();
@@ -1200,6 +1210,7 @@ impl Desk {
                 return;
             }
             let t = &entry.item.track;
+            let is_smart = matches!(entry.item.source, UpcomingSource::SmartShuffle(_));
             let hovered = ui
                 .ctx
                 .input
@@ -1213,7 +1224,13 @@ impl Desk {
             }
             if flat {
                 let b = if can_edit { queue_row_body(b) } else { b };
-                return self.side_row(ui, b, &recent_item_from_track(t), t.explicit, h, false);
+                self.side_row(ui, b, &recent_item_from_track(t), t.explicit, h, false);
+                if is_smart {
+                    let badge = Rect::from_center_size(vec2(b.left() + 47.4, b.center().y + 18.6), Vec2::splat(16.));
+                    ui.painter().fill(badge, Corner::Capsule, Color::black(0.82));
+                    ui.painter().icon(badge.center(), 11., Icon::Sparkles, accent_color());
+                }
+                return;
             }
             ui.painter().fill(b, 12., Color::white(0.085 * h));
             self.cover(ui, sub(b, 4., 5., 38., 38.), &t.art, false, Icon::Music);
@@ -1229,11 +1246,14 @@ impl Desk {
                 Weight::Semibold,
                 WHITE,
             );
-            let artist_x = if t.explicit {
-                54. + explicit_badge(ui, sub(b, 54., 25., 14., 18.))
-            } else {
-                54.
-            };
+            let mut artist_x = 54.;
+            if is_smart {
+                ui.painter().icon(vec2(b.left() + artist_x + 6., b.top() + 34.), 12., Icon::Sparkles, accent_color());
+                artist_x += 16.;
+            }
+            if t.explicit {
+                artist_x += explicit_badge(ui, sub(b, artist_x, 25., 14., 18.));
+            }
             text(
                 ui,
                 sub(b, artist_x, 25., (b.width() - artist_x - 52.).max(10.), 18.),
@@ -1323,9 +1343,8 @@ impl Desk {
     pub fn queue(&mut self, ui: &mut Ui) {
         let a = row(ui, 34.);
         let mut tab = usize::from(self.v.queue_tab);
-        ui.in_rect("queue-tabs", a, |ui| {
-            ui.add(Segmented::new(&mut tab, &[tr("Next up"), tr("Recently played")]).width(a.width()))
-        });
+        let labels = [tr("Next up"), tr("Recently played")];
+        ui.in_rect("queue-tabs", a, |ui| queue_tabs(ui, &mut tab, &labels, a.width()));
         if tab != usize::from(self.v.queue_tab) {
             self.v.queue_tab = tab as u8;
             self.v.queue_tab_at = ui.ctx.time
@@ -1382,7 +1401,7 @@ impl Desk {
         for entry in entries {
             match entry.item.source {
                 UpcomingSource::UserQueue(_) => user.push(entry),
-                UpcomingSource::Context(_) => context.push(entry),
+                UpcomingSource::Context(_) | UpcomingSource::SmartShuffle(_) => context.push(entry),
                 UpcomingSource::Autoplay(_) => autoplay.push(entry),
             }
         }
@@ -1415,6 +1434,14 @@ impl Desk {
             ctx.toast(Some(Icon::Info), tr("The active device controls the queue."))
         }
     }
+}
+/// The queue's two tabs. Segments take the width of their label, and the whole
+/// control shrinks to fit when those labels are wider than the panel, as the
+/// Spanish "Reproducidos recientemente" is at the panel's usual widths.
+fn queue_tabs(ui: &mut Ui, tab: &mut usize, labels: &[&str], width: f32) -> Response {
+    let natural: f32 = labels.iter().map(|l| ui.ctx.measure(l, 12.8, Weight::Semibold).x + 36.).sum();
+    let scale = (width / natural.max(1.)).min(1.);
+    ui.add(Segmented::new(tab, labels).width(width).scale(scale).fit())
 }
 fn queue_remove_box(b: Rect) -> Rect {
     Rect::from_center_size(vec2(b.right() - 18., b.center().y), Vec2::splat(32.))
@@ -1588,5 +1615,48 @@ mod tests {
             Some("96 kbps".into())
         );
         assert_eq!(player_quality_line(None, ""), None);
+    }
+    #[test]
+    fn queue_tabs_fit_every_language_and_panel_width() {
+        let mut ctx = Context::new();
+        add_fonts(&mut ctx);
+        ctx.set_accessibility(true);
+        for lang in i18n::Language::ALL {
+            let labels = ["Next up", "Recently played"].map(|k| i18n::lookup(lang, k).unwrap_or(k));
+            for width in [248., 272., 608.] {
+                ctx.begin_frame(vec2(width, 34.), 1., 0., &[]);
+                let layer = ctx.layer(Id::new(("queue-tabs-test", width as u32)), Order::Content);
+                let mut ui = Ui::new(&mut ctx, layer, Id::new("tabs"), rect(0., 0., width, 34.));
+                let mut selected = 0;
+                queue_tabs(&mut ui, &mut selected, &labels, width);
+                ctx.end_frame();
+                let cells: Vec<_> = ctx
+                    .access_nodes()
+                    .iter()
+                    .filter(|n| n.role == rust_glass::accessibility::Role::Tab)
+                    .map(|n| (n.rect, n.label.clone()))
+                    .collect();
+                assert_eq!(cells.len(), 2, "{lang:?} at {width}: missing tabs");
+                let (first, second) = (cells[0].0, cells[1].0);
+                assert!(first.max.x <= second.min.x + 0.01, "{lang:?} at {width}: tabs overlap");
+                assert!(
+                    (second.max.x - first.min.x - width).abs() < 0.05,
+                    "{lang:?} at {width}: tabs do not fill the row"
+                );
+                let k = first.height() / 34.;
+                assert!(k <= 1.0, "{lang:?} at {width}: grew past its row");
+                for (cell, label) in [first, second].into_iter().zip(labels) {
+                    let text_w = ctx.measure(&label, 12.8 * k, Weight::Semibold).x;
+                    assert!(
+                        text_w + 4.0 <= cell.width(),
+                        "{lang:?} at {width}: {label:?} needs {text_w:.1} of {} px",
+                        cell.width()
+                    );
+                }
+                if lang == i18n::Language::Spanish && width < 300. {
+                    assert!(k < 0.95, "Spanish tabs did not shrink at {width}: {k}");
+                }
+            }
+        }
     }
 }

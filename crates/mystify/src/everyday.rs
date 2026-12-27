@@ -87,7 +87,7 @@ fn upcoming_group_count(upcoming: &[UpcomingItem]) -> u8 {
     for item in upcoming {
         match item.source {
             UpcomingSource::UserQueue(_) => user = true,
-            UpcomingSource::Context(_) => context = true,
+            UpcomingSource::Context(_) | UpcomingSource::SmartShuffle(_) => context = true,
             UpcomingSource::Autoplay(_) => autoplay = true,
         }
     }
@@ -294,12 +294,22 @@ impl Desk {
         self.extra.everyday.mode
     }
 
-    pub fn shuffle_choices() -> [(ShuffleMode, &'static str); 3] {
+    pub fn shuffle_choices() -> [(ShuffleMode, &'static str); 4] {
         [
             (ShuffleMode::Random, tr("Random")),
             (ShuffleMode::Balanced, tr("Balanced")),
             (ShuffleMode::Fresh, tr("Fresh")),
+            (ShuffleMode::Smart, tr("Smart shuffle")),
         ]
+    }
+
+    pub fn shuffle_style_icon(mode: ShuffleMode) -> Icon {
+        match mode {
+            ShuffleMode::Random => Icon::Shuffle,
+            ShuffleMode::Balanced => Icon::ShuffleBalanced,
+            ShuffleMode::Fresh => Icon::ShuffleFresh,
+            ShuffleMode::Smart => Icon::ShuffleSmart,
+        }
     }
 
     pub fn select_shuffle_mode(&mut self, mode: ShuffleMode) {
@@ -317,7 +327,7 @@ impl Desk {
             if this.preference_picker(ui, "shuffle-mode", tr("Shuffle style"), &mut selected, &choices.map(|(_, name)| name)) {
                 this.select_shuffle_mode(choices[selected].0);
             }
-            settings::setting_hint(ui, tr("Balanced spreads out artists. Fresh favors songs you haven’t played lately."));
+            settings::setting_hint(ui, tr("Balanced spreads out artists. Fresh favors songs you haven’t played lately. Smart shuffle mixes in similar recommendations."));
             if this.setting_switch(ui, tr("Smart crossfade"), !this.extra.everyday.always_crossfade) {
                 this.extra.everyday.always_crossfade ^= true;
                 this.player.send(PlayerCommand::SetSmartCrossfade(!this.extra.everyday.always_crossfade));

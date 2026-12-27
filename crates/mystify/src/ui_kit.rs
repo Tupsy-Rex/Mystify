@@ -708,7 +708,15 @@ pub fn icon_hover(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on
         muted = c;
     }
     let c = if i == Icon::Heart { PINK } else { acc };
-    let mode = matches!(i, Icon::Shuffle | Icon::Repeat | Icon::RepeatOne);
+    let mode = matches!(
+        i,
+        Icon::Shuffle
+            | Icon::ShuffleBalanced
+            | Icon::ShuffleFresh
+            | Icon::ShuffleSmart
+            | Icon::Repeat
+            | Icon::RepeatOne
+    );
     let mut p = ui.painter();
     if css::kde() {
         tool_button(&mut p, a, h, t, d)

@@ -128,6 +128,8 @@ pub enum UpcomingSource {
     UserQueue(usize),
     /// Index in the active playback context.
     Context(usize),
+    /// Index in `QueueModel::smart_tracks`, interleaved into shuffled context playback.
+    SmartShuffle(usize),
     /// Index in the autoplay continuation appended after the context.
     Autoplay(usize),
 }

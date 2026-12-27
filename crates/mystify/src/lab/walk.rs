@@ -103,13 +103,13 @@ async fn everyday_listening_shortcuts() {
                 .rect.center()
         };
         use mystify_player::ShuffleMode;
-        for (label, mode) in [("Balanced", ShuffleMode::Balanced), ("Fresh", ShuffleMode::Fresh), ("Random", ShuffleMode::Random)] {
+        for (label, mode) in [("Balanced", ShuffleMode::Balanced), ("Fresh", ShuffleMode::Fresh), ("Smart shuffle", ShuffleMode::Smart), ("Random", ShuffleMode::Random)] {
             let shuffle = find(&ctx, "Shuffle");
             step(&mut d, &mut ctx, &[E::PointerMoved(shuffle)]);
             step(&mut d, &mut ctx, &[E::SecondaryDown]);
             step(&mut d, &mut ctx, &[]);
             assert!(matches!(d.v.menu, Some(menus::Menu::ShuffleStyle)), "{skin:?} shuffle menu");
-            for choice in ["Random", "Balanced", "Fresh"] {
+            for choice in ["Random", "Balanced", "Fresh", "Smart shuffle"] {
                 find(&ctx, choice);
             }
             let point = find(&ctx, label);
