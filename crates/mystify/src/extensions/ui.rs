@@ -117,7 +117,7 @@ impl Desk {
             if t > 0.01 {
                 ui.painter().stroke(b, 8., 1., accent_color().fade(0.45 * t));
             }
-            let fg = muted_color().lerp(WHITE, h.max(t));
+            let fg = muted_color().lerp(text_color(), h.max(t));
             let text_w = ui.ctx.measure(label, 12.5, Weight::Semibold).x;
             let total_w = 15. + 5. + text_w;
             let sx = b.center().x - total_w * 0.5;
@@ -613,7 +613,7 @@ impl Desk {
             vec2(row_rect.right() - 20., row_rect.center().y),
             16.,
             Icon::ChevronRight,
-            muted_color().lerp(WHITE, hover_row),
+            muted_color().lerp(text_color(), hover_row),
         );
 
         let toggled = tr_resp.changed();

@@ -33,6 +33,7 @@ fn login_screens() {
         stored_graphics: Graphics::Medium,
         stored_reduce: false,
         stored_skin: Some(Skin::Glass),
+        window_framed: None,
         stored_theme: Default::default(),
         stored_window: None,
         stored_startup_monitor: None,
@@ -56,6 +57,10 @@ fn login_screens() {
     };
     host.settle(&mut app, 0.3);
     save(&host, "pairing.png");
+    app.stored_skin = Some(Skin::Kde);
+    host.settle(&mut app, 0.3);
+    save(&host, "pairing-kde.png");
+    app.stored_skin = Some(Skin::Glass);
     host.step(&mut app, 0.04, &[E::Key(Key::Escape)]);
     assert!(matches!(app.auth, Auth::Start(_)));
     for (w, h, tag) in [(760, 540, "small"), (1340, 844, "normal")] {

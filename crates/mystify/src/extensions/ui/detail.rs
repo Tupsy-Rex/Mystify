@@ -303,7 +303,7 @@ impl Desk {
                     vec2(hdr.right() - 16., hdr.center().y),
                     16.,
                     if open { Icon::ChevronUp } else { Icon::ChevronDown },
-                    muted_color().lerp(WHITE, hh),
+                    muted_color().lerp(text_color(), hh),
                 );
                 if hr.clicked() {
                     if open {

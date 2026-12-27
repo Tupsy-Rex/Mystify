@@ -10,6 +10,7 @@ use crate::geometry::{Rect, smoothstep, vec2};
 use crate::input::Key;
 use crate::material::Corner;
 use crate::text::{TextStyle, Weight};
+use crate::theme::Breeze;
 use crate::ui::{Ui, Widget};
 use crate::widgets::thumb::{load_thumb, store_thumb, thumb_glass, thumb_rect};
 
@@ -74,9 +75,10 @@ impl Widget for Slider<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let k = self.scale;
         let flat = ui.ctx.theme.flat.is_some();
-        let rest = if flat { vec2(12.0, 12.0) } else { vec2(37.0, 24.0) * k };
+        let breeze = ui.ctx.theme.breeze;
+        let rest = if breeze.is_some() { vec2(Breeze::HANDLE, Breeze::HANDLE) } else if flat { vec2(12.0, 12.0) } else { vec2(37.0, 24.0) * k };
         let lifted = vec2(50.4, 34.6) * k;
-        let track_h = if flat { 4.0 } else { 7.2 * k };
+        let track_h = if breeze.is_some() { 6.0 } else if flat { 4.0 } else { 7.2 * k };
         let w = self.width.unwrap_or_else(|| ui.available_width().clamp(80.0, 420.0));
         let h = (rest.y + 8.0 * k).max(ui.ctx.theme.control_height.min(32.0));
         let mut r = ui.allocate_response(vec2(w, h), Sense::Drag);
@@ -146,6 +148,20 @@ impl Widget for Slider<'_> {
         let thumb = thumb_rect(ui.ctx, vec2(px, cy), &f);
         let glass = thumb_glass(ui.ctx, thumb, &f, knob, k);
         let step = self.step;
+        if let Some(b) = breeze {
+            let t = ui.ctx.animate_bool(r.id.with("used"), used, Tuning::SNAP);
+            let handle = Rect::from_center_size(vec2(ox + to_x(*self.value), cy), rest).snap(ui.ctx.pixels_per_point);
+            let mut p = ui.painter();
+            p.fill(track, Corner::Capsule, b.view.lerp(b.text.alpha(1.0), 0.10));
+            p.stroke(track, Corner::Capsule, 1.0, b.border);
+            let fill = Rect { min: track.min, max: vec2(handle.center().x, track.max.y) };
+            p.fill(fill, Corner::Capsule, b.highlight);
+            p.shadow(handle.translate(vec2(0.0, 1.0)), Corner::Capsule, 3.0, Color::black(0.25));
+            p.fill(handle, Corner::Capsule, b.button);
+            p.stroke(handle, Corner::Capsule, 1.0, b.frame(t));
+            ui.focus_ring(r.id, handle, Corner::Capsule);
+            return r;
+        }
         let mut p = ui.painter();
         p.fill(track, Corner::Circular(track_h), track_c);
         let end = if flat { track.min.x + w * ((*self.value - lo) / span).clamp(0.0, 1.0) } else { px.max(track.min.x + track_h) };

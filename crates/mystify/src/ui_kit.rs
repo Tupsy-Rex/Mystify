@@ -8,6 +8,10 @@ pub const ACCENT: Color = Color::hex(0xc0adff);
 pub const INK: Color = Color::hex(0x1b1033);
 pub const PINK: Color = Color::hex(0xff83ac);
 pub const SPOTIFY_GREEN: Color = Color::hex(0x1ed760);
+/// Marks what is chosen or how far something is: green, and in KDE the color that stands out there.
+pub fn mark_color() -> Color {
+    if css::kde() { css::active().accent.unwrap_or(SPOTIFY_GREEN) } else { SPOTIFY_GREEN }
+}
 pub const UV: Rect = rect(0., 0., 1., 1.);
 pub fn accent_color() -> Color {
     css::active().accent.unwrap_or(ACCENT)
@@ -58,6 +62,8 @@ impl Look {
     pub fn of(skin: Skin) -> Self {
         match skin {
             Skin::Glass => Self::default(),
+            // A gap as wide as the line between two panels.
+            Skin::Kde => Self { radius: 0., gap: 1., side: 300., row: 50., card: 155., space: 20., ..Self::default() },
             Skin::Spotify => Self { radius: 8., gap: 8., side: 320., row: 50., card: 155., space: 20., ..Self::default() },
         }
     }
@@ -75,6 +81,9 @@ impl Look {
         ctx.theme.thick.blur = self.blur;
         ctx.theme.regular.blur = self.blur * 0.75;
         ctx.theme.glass_tint = self.tint;
+        ctx.theme.breeze = css::breeze();
+        ctx.theme.dark = !css::light();
+        ctx.theme.recolor = css::recolor();
         ctx.theme.flat = css::spotify().then(|| css::active().popup.unwrap_or(Color::hex(0x282828)));
     }
 }
@@ -678,7 +687,7 @@ pub fn download_ring(p: &mut Painter<'_>, center: Vec2, radius: f32, width: f32,
         (spin, tau * 0.24)
     };
     if sweep > 0.002 {
-        let color = SPOTIFY_GREEN.fade(if canceling { 0.45 } else { 1. });
+        let color = mark_color().fade(if canceling { 0.45 } else { 1. });
         p.arc(center, radius, width, start, sweep, color.lerp(Color::WHITE, 0.12), color);
     }
 }
@@ -701,7 +710,9 @@ pub fn icon_hover(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on
     let c = if i == Icon::Heart { PINK } else { acc };
     let mode = matches!(i, Icon::Shuffle | Icon::Repeat | Icon::RepeatOne);
     let mut p = ui.painter();
-    if css::spotify() {
+    if css::kde() {
+        tool_button(&mut p, a, h, t, d)
+    } else if css::spotify() {
         if mode {
             let dot = Rect::from_center_size(vec2(a.center().x, a.bottom() - 2.), vec2(4., 4.));
             p.fill(dot, Corner::Capsule, acc.fade(t))
@@ -739,11 +750,20 @@ pub fn icon_hover(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, on
         _ if mode => side.min(40.) * 0.63,
         _ => side * 0.56,
     };
+    let c = if css::kde() && i != Icon::Heart { txt } else { c };
     p.icon(a.center(), size, i, muted.lerp(txt, h).lerp(c, t));
     if r.hovered && !label.is_empty() {
         hover(ui, &r)
     }
     r.clicked()
+}
+/// The frame of a flat button in a tool bar of KDE: there under the pointer, and filled while it is on.
+pub fn tool_button(p: &mut Painter<'_>, a: Rect, hover: f32, on: f32, down: f32) {
+    let Some(b) = css::breeze() else { return };
+    let used = hover.max(on);
+    p.fill(a, button_corner(), b.checked().fade((on * 0.85).max(down)));
+    p.fill(a, button_corner(), b.text.fade(0.06 * hover * (1. - on)));
+    p.stroke(a, button_corner(), 1., b.frame(1.).fade(used))
 }
 pub fn play(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool) -> bool {
     play_in(ui, key, a, on, loading, false)
@@ -774,9 +794,21 @@ pub fn play_in(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool, pl
         .unwrap_or_else(ink_color)
         .fade(op);
     let (top, bottom, fg) = if plain && css::spotify() { (text_color(), text_color(), ink_color()) } else { (top, bottom, fg) };
+    let breeze = css::breeze();
+    let fg = if breeze.is_some() && plain { text_color() } else { fg };
     let mut p = ui.painter();
-    p.shadow(b, Corner::Capsule, 12., Color::black(0.28 * op));
-    p.gradient(b, Corner::Capsule, top, bottom, vec2(0.25, 1.));
+    if let Some(z) = breeze {
+        if plain {
+            p.fill(a, button_corner(), z.button.lerp(z.checked(), d));
+            p.stroke(a, button_corner(), 1., z.frame(h));
+        } else {
+            p.shadow(a, button_corner(), 6., Color::black(0.3 * op));
+            p.fill(a, button_corner(), top.lerp(text_color(), 0.12 * h));
+        }
+    } else {
+        p.shadow(b, Corner::Capsule, 12., Color::black(0.28 * op));
+        p.gradient(b, Corner::Capsule, top, bottom, vec2(0.25, 1.));
+    }
     if !loading {
         for (i, k) in [(Icon::Pause, t), (Icon::Play, 1. - t)] {
             if k > 0.01 {
@@ -836,6 +868,10 @@ pub fn pill(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, i: Option<Icon>, on: 
         .button_border
         .unwrap_or_else(|| Color::white(0.13 + h * 0.09))
         .fade(op);
+    let (b, border) = match css::breeze() {
+        Some(z) => (a, z.frame(h.max(t)).fade(op)),
+        None => (b, border),
+    };
     let mut p = ui.painter();
     p.gradient(
         b,
@@ -981,6 +1017,13 @@ pub fn chip(ui: &mut Ui, key: impl Hash, a: Rect, s: &str, size: f32, on: bool) 
     let (r, h) = hit(ui, key, a, s);
     let d = press(ui, &r);
     let t = ui.ctx.animate_bool(r.id.with("sel"), on, Tuning::SNAP);
+    if let Some(z) = css::breeze() {
+        let mut p = ui.painter();
+        p.fill(a, button_corner(), z.button.lerp(z.checked(), t.max(d)));
+        p.stroke(a, button_corner(), 1., z.frame(h.max(t)));
+        center(ui, a, s, size, Weight::Regular, text_color());
+        return r.clicked();
+    }
     ui.painter().fill(a.shrink(d), button_corner(), Color::white(0.09 + 0.07 * h).lerp(text_color(), t));
     center(ui, a, s, size, Weight::Semibold, text_color().lerp(ink_color(), t));
     r.clicked()
@@ -1006,11 +1049,17 @@ pub fn cover_radius(width: f32) -> f32 {
     (width * 0.05).clamp(6., 20.)
 }
 /// Colors of a cover that is not there yet.
-fn placeholder(fallback: Icon) -> (u32, u32) {
+/// Colors of a missing picture, from top to bottom, and of the icon in it.
+fn placeholder(fallback: Icon) -> (Color, Color, Color) {
+    let of = |hi, lo| (Color::hex(hi), Color::hex(lo), css::ON_ART);
     match fallback {
-        Icon::Heart => (0x6439ed, 0xe7beff),
-        _ if css::spotify() => (0x333333, 0x282828),
-        _ => (0x50496d, 0x211e32),
+        Icon::Heart => of(0x6439ed, 0xe7beff),
+        _ if css::light() => {
+            let empty = css::active().surface_bg.unwrap_or(css::ON_ART).lerp(text_color(), 0.12);
+            (empty, empty, muted_color())
+        }
+        _ if css::spotify() => of(0x333333, 0x282828),
+        _ => of(0x50496d, 0x211e32),
     }
 }
 pub fn folder_art(ui: &mut Ui, a: Rect) {
@@ -1355,7 +1404,7 @@ impl Art {
         p.image(s, 0., id, uv, Color::white(alpha));
         let scrim = (dim.min(90) as f32 / 100.) * alpha;
         if scrim > 0.001 {
-            p.fill(s, 0., Color::black(scrim));
+            p.fill(s, 0., css::veil(scrim));
         }
         true
     }
@@ -1565,7 +1614,7 @@ impl Desk {
                     area.center(),
                     area.height().min(200.) * 0.4,
                     fallback,
-                    WHITE.fade(0.8),
+                    css::ON_ART.fade(0.8),
                 );
             }
         }
@@ -1608,13 +1657,13 @@ impl Desk {
             p.shadow(a, corner, 19., Color::black(0.38))
         }
         if loaded.is_none() || (!instant && alpha < 1.) {
-            let (hi, lo) = placeholder(fallback);
-            p.gradient(a, corner, Color::hex(hi), Color::hex(lo), vec2(0.65, 1.));
+            let (hi, lo, ink) = placeholder(fallback);
+            p.gradient(a, corner, hi, lo, vec2(0.65, 1.));
             p.icon(
                 a.center(),
                 (a.width().min(a.height()) * 0.44).max(4.),
                 fallback,
-                WHITE.fade((1. - alpha).max(0.)),
+                ink.fade((1. - alpha).max(0.)),
             )
         }
         if let Some((id, _, aspect)) = loaded {
@@ -1679,13 +1728,13 @@ impl Desk {
             };
             p.image(a, corner, id, rect(ux, uy, uw, uh), WHITE.fade(alpha.min(1.)));
         } else {
-            let (hi, lo) = placeholder(fallback);
-            p.gradient(a, corner, Color::hex(hi), Color::hex(lo), vec2(0.65, 1.));
+            let (hi, lo, ink) = placeholder(fallback);
+            p.gradient(a, corner, hi, lo, vec2(0.65, 1.));
             p.icon(
                 a.center(),
                 (a.width().min(a.height()) * 0.44).max(4.),
                 fallback,
-                WHITE.fade(alpha),
+                ink.fade(alpha),
             );
         }
         if !css::spotify() {

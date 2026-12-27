@@ -104,6 +104,61 @@ impl CustomTheme {
     }
 }
 
+/// The colors of a KDE color scheme that the interface needs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KdeColors {
+    /// Tool bars.
+    pub header: Color,
+    pub window: Color,
+    /// Behind lists and pages.
+    pub view: Color,
+    pub button: Color,
+    pub text: Color,
+    pub muted: Color,
+    /// Selections, and what lies on them.
+    pub highlight: Color,
+    pub selected: Color,
+    /// Text that stands out. Not every selection color can be read as text.
+    pub accent: Color,
+}
+impl KdeColors {
+    pub const BREEZE_DARK: Self = Self {
+        header: Color::hex(0x292c30),
+        window: Color::hex(0x202326),
+        view: Color::hex(0x141618),
+        button: Color::hex(0x292c30),
+        text: Color::hex(0xfcfcfc),
+        muted: Color::hex(0xa1a9b1),
+        highlight: Color::hex(0x3daee9),
+        selected: Color::hex(0x141618),
+        accent: Color::hex(0x3daee9),
+    };
+    pub const BREEZE_LIGHT: Self = Self {
+        header: Color::hex(0xe3e5e7),
+        window: Color::hex(0xeff0f1),
+        view: Color::hex(0xfefefe),
+        button: Color::hex(0xfcfcfc),
+        text: Color::hex(0x232629),
+        muted: Color::hex(0x5f6a75),
+        highlight: Color::hex(0x3daee9),
+        selected: Color::hex(0x232629),
+        accent: Color::hex(0x22688c),
+    };
+    /// Whether text is dark, on light surfaces.
+    pub fn light(&self) -> bool {
+        self.window.luma() > self.text.luma()
+    }
+    /// Lines between panels and around controls, as strong as Breeze draws them.
+    pub fn border(&self) -> Color {
+        self.window.lerp(self.text, 0.2)
+    }
+}
+impl Default for KdeColors {
+    fn default() -> Self {
+        Self::BREEZE_DARK
+    }
+}
+
 /// What lies below the listener's own `custom.css`.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Base {
@@ -163,13 +218,50 @@ impl CustomTheme {
             ..Default::default()
         }
     }
+    /// The colors of the desktop, on the surfaces where its own apps have them.
+    fn kde(c: KdeColors) -> Self {
+        let clear = Some(Color::TRANSPARENT);
+        let border = Some(c.border());
+        // On the accent, which is dark where surfaces are light.
+        let ink = if c.light() { ON_ART } else { c.window.lerp(Color::BLACK, 0.5) };
+        let (behind, ink) = (Some(c.header), Some(ink));
+        Self {
+            bg_top: behind,
+            bg_bottom: behind,
+            bg_glow: clear,
+            accent: Some(c.accent),
+            text: Some(c.text),
+            muted: Some(c.muted),
+            faint: Some(c.muted.lerp(c.view, 0.2)),
+            ink,
+            button_bg: Some(c.button),
+            button_hover_bg: Some(c.button),
+            button_border: border,
+            button_active_bg: Some(c.button.lerp(c.accent, 0.25)),
+            button_active_color: Some(c.text),
+            play_bg: Some(c.highlight),
+            play_color: Some(c.selected),
+            icon_color: Some(c.text),
+            icon_hover_bg: clear,
+            surface_bg: Some(c.window),
+            surface_border: border,
+            panel: Some(c.view),
+            raised: Some(c.button),
+            hover: Some(c.button.lerp(c.text, 0.1)),
+            popup: Some(c.window),
+            card_radius: Some(rust_glass::Breeze::RADIUS),
+            button_radius: Some(rust_glass::Breeze::RADIUS),
+            cover_radius: Some(rust_glass::Breeze::RADIUS),
+            ..Default::default()
+        }
+    }
     /// A theme that names only a few colors gets the others from them.
     fn completed(self, skin: Skin) -> Self {
         let ink = self.ink.or(self.bg_bottom);
         let shared = Self { ink, play_bg: self.accent, play_color: ink, ..Default::default() };
         let rest = match skin {
             Skin::Glass => shared,
-            Skin::Spotify => Self {
+            Skin::Spotify | Skin::Kde => Self {
                 button_bg: self.raised,
                 button_hover_bg: self.hover,
                 button_active_bg: self.text,
@@ -200,6 +292,8 @@ thread_local! {
     /// What the listener's own file says, without the colors of the version below it.
     static OWN: Cell<CustomTheme> = Cell::new(CustomTheme::default());
     static SKIN: Cell<Skin> = const { Cell::new(Skin::Glass) };
+    /// Colors of the desktop, for the version that looks like KDE.
+    static KDE: Cell<KdeColors> = const { Cell::new(KdeColors::BREEZE_DARK) };
     static BASE: Cell<Base> = const { Cell::new(Base::Plain) };
     /// Colors set by extensions.
     static ADDED: Cell<CustomTheme> = Cell::new(CustomTheme::default());
@@ -216,6 +310,9 @@ pub fn active() -> CustomTheme {
 pub fn set_active(theme: CustomTheme) {
     OWN.set(theme);
     let mut theme = ADDED.get().over(theme).over(BASE.get().colors(SKIN.get()));
+    if kde() {
+        theme = theme.over(CustomTheme::kde(KDE.get()))
+    }
     if spotify() {
         theme = theme.over(CustomTheme::spotify())
     }
@@ -226,9 +323,86 @@ pub fn set_active(theme: CustomTheme) {
     }
 }
 
-/// Whether the Spotify version of the interface is drawn.
+/// Whether a version with flat panels is drawn: the one of Spotify, or that of KDE, which has the
+/// same layout.
 pub fn spotify() -> bool {
-    SKIN.get() == Skin::Spotify
+    SKIN.get().flat()
+}
+
+/// Whether the version that looks like KDE is drawn.
+pub fn kde() -> bool {
+    SKIN.get() == Skin::Kde
+}
+
+pub fn skin() -> Skin {
+    SKIN.get()
+}
+
+/// Takes over the colors of the desktop. They fade like those of a theme.
+pub fn set_kde(colors: KdeColors) {
+    if KDE.get() == colors {
+        return;
+    }
+    let shown = active();
+    KDE.set(colors);
+    GLIDE.set(None);
+    set_active(OWN.get());
+    if kde() {
+        GLIDE.set(Some((shown, None)));
+        ACTIVE_THEME.with(|cell| *cell.borrow_mut() = shown);
+    }
+}
+
+/// The colors of a version of the interface without a theme.
+pub fn usual(skin: Skin) -> CustomTheme {
+    if skin == Skin::Kde { CustomTheme::kde(KDE.get()) } else { CustomTheme::default() }
+}
+
+/// White that stays white in light colors, for what lies on a picture or in the accent.
+pub const ON_ART: Color = Color::rgb(0.999, 0.999, 0.999);
+
+/// Whether the shown colors are dark text on light surfaces. Only those of KDE can be.
+pub fn light() -> bool {
+    let theme = active();
+    kde() && theme.panel.zip(theme.text).is_some_and(|(panel, text)| panel.luma() > text.luma())
+}
+
+/// What the constants of the interface, made for dark surfaces, are drawn as in light colors.
+pub fn recolor() -> Vec<(Color, Color)> {
+    if !light() {
+        return Vec::new();
+    }
+    let (theme, usual) = (active(), KdeColors::BREEZE_LIGHT);
+    let (text, muted) = (theme.text.unwrap_or(usual.text), theme.muted.unwrap_or(usual.muted));
+    vec![
+        (Color::WHITE, text),
+        (ui_kit::WHITE, text),
+        (ui_kit::MUTED, muted),
+        (ui_kit::FAINT, theme.faint.unwrap_or(muted)),
+        (ui_kit::ACCENT, theme.accent.unwrap_or(usual.accent)),
+    ]
+}
+
+/// Panels beside the page. In KDE they have the color of the window, and the page that of a view.
+pub fn side() -> Option<Color> {
+    kde().then(|| active().surface_bg).flatten()
+}
+
+/// A veil that calms a picture under text.
+pub fn veil(alpha: f32) -> Color {
+    if light() { ON_ART.fade(alpha) } else { Color::black(alpha) }
+}
+
+/// How the widgets are drawn in the version that looks like KDE.
+pub fn breeze() -> Option<rust_glass::Breeze> {
+    let (theme, own) = (active(), KDE.get());
+    kde().then(|| rust_glass::Breeze {
+        button: theme.button_bg.unwrap_or(own.button),
+        view: own.view,
+        border: theme.button_border.unwrap_or(own.border()),
+        highlight: theme.play_bg.unwrap_or(own.highlight),
+        text: theme.text.unwrap_or(own.text),
+    })
 }
 
 pub fn set_skin(skin: Skin) {

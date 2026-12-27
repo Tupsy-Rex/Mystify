@@ -66,7 +66,7 @@ pub use geometry::{Rect, Vec2, rect, vec2};
 pub use icon::Icon;
 pub use material::{Corner, Glass, GlassShape, Material};
 pub use paint::{ImageId, Painter};
-pub use theme::{Surface, Theme};
+pub use theme::{Breeze, Surface, Theme};
 pub use ui::{Ui, Widget};
 /// The windowing library rust-glass runs on, for [`App::window_created`].
 pub use winit;

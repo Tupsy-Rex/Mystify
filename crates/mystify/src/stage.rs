@@ -424,7 +424,7 @@ impl Desk {
                             let base_icon = if dev.is_offline {
                                 FAINT
                             } else {
-                                muted_color().lerp(WHITE, hv)
+                                muted_color().lerp(text_color(), hv)
                             };
                             ui.painter().icon(
                                 vec2(b.left() + 33., b.center().y),
@@ -468,7 +468,7 @@ impl Desk {
                                         vec2(b.right() - 22., b.center().y),
                                         16.,
                                         Icon::ChevronRight,
-                                        muted_color().lerp(WHITE, hv),
+                                        muted_color().lerp(text_color(), hv),
                                     );
                                 }
                                 ui.opacity = old;
@@ -501,7 +501,7 @@ impl Desk {
             footer_h,
         );
         let (r, h) = hit(ui, "connect-help", f, tr("Don't see your device?"));
-        let c = muted_color().lerp(WHITE, h);
+        let c = muted_color().lerp(text_color(), h);
         text(
             ui,
             sub(f, 4., 0., f.width() - 34., footer_h),

@@ -963,7 +963,7 @@ impl Desk {
             chev_c,
             16.,
             if open { Icon::ChevronDown } else { Icon::ChevronRight },
-            muted_color().lerp(WHITE, h),
+            muted_color().lerp(text_color(), h),
         );
         let active = self.audio.is_context_active(&ctx_uri) && self.audio.is_playing();
         let play_clicked = play(ui, ("artist-liked-play", &artist.uri), play_r, active, false);
@@ -2040,7 +2040,7 @@ impl Desk {
         let all_w = ui.ctx.measure(all_label, 12.5, Weight::Semibold).x + 12.;
         let all_rect = sub(head, head.width() - all_w, if subtitle.is_some() { 12. } else { 4. }, all_w, 28.);
         let (all_hit, all_hover) = hit(ui, ("strip-all", title), all_rect, all_label);
-        text(ui, all_rect, all_label, 12.5, Weight::Semibold, MUTED.lerp(WHITE, all_hover));
+        text(ui, all_rect, all_label, 12.5, Weight::Semibold, muted_color().lerp(text_color(), all_hover));
         let mut open_all = false;
         if all_hit.clicked() {
             open_all = true;
@@ -2125,7 +2125,7 @@ impl Desk {
             }
             return;
         }
-        let c = if on { PINK.fade(0.86 + 0.14 * h) } else { muted_color().lerp(WHITE, h).fade(shown.max(h)) };
+        let c = if on { PINK.fade(0.86 + 0.14 * h) } else { muted_color().lerp(text_color(), h).fade(shown.max(h)) };
         let d = press(ui, &r);
         ui.painter().icon(a.center(), 17. + h - d * 2., Icon::Heart, c);
         if r.clicked() {

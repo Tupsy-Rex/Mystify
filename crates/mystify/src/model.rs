@@ -368,9 +368,19 @@ pub enum Skin {
     #[default]
     Glass,
     Spotify,
+    /// Laid out like the Spotify version, and drawn like an app of KDE Plasma.
+    Kde,
 }
 impl Skin {
+    #[cfg(target_os = "linux")]
+    pub const ALL: [(Self, &'static str); 3] = [(Self::Spotify, crate::i18n::NAME), (Self::Glass, "Liquid Glass"), (Self::Kde, "KDE")];
+    #[cfg(not(target_os = "linux"))]
     pub const ALL: [(Self, &'static str); 2] = [(Self::Spotify, crate::i18n::NAME), (Self::Glass, "Liquid Glass")];
+
+    /// Whether it has flat panels in place of glass.
+    pub fn flat(self) -> bool {
+        self != Self::Glass
+    }
 }
 /// How the line that is being sung lights up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1041,6 +1051,8 @@ pub struct View {
     pub color_dirty: bool,
     /// The sizes that the theme set in the last frame.
     pub theme_shape: [Option<f32>; 4],
+    /// The icon theme that is drawn, in the version that looks like KDE.
+    pub kde_icons: Option<String>,
     pub enlarged_art: Option<ArtworkPreview>,
     pub local_filter: String,
     pub pane: Pane,

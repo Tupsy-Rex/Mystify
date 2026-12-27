@@ -335,7 +335,7 @@ impl Desk {
         ui.ctx.access_label(r.id, tr("Seek"));
         if let Some(p) = r.pointer.filter(|_| r.hovered && !r.held && self.audio.duration_ms > 0) {
             // Match the travel of the thumb in rust-glass, including its half-width.
-            let inset = if ui.ctx.theme.flat.is_some() { 6. } else { 37. * 0.52 * 0.5 };
+            let inset = if css::kde() { rust_glass::Breeze::HANDLE * 0.5 } else if ui.ctx.theme.flat.is_some() { 6. } else { 37. * 0.52 * 0.5 };
             let at = seek_hover_ms(p.x - r.rect.left(), r.rect.width(), inset, duration);
             let anchor = rect(p.x, b.top(), 1., b.height());
             tooltip(ui.ctx, r.id, anchor, &format_ms(at));
@@ -791,7 +791,7 @@ impl Desk {
             self.maybe_start_song_drag(ui.ctx, r.id, || vec![t]);
         }
         ui.painter().fill(art, 8., Color::black(0.5 * h));
-        ui.painter().icon(art.center(), 20., Icon::ArrowsOut, WHITE.fade(h));
+        ui.painter().icon(art.center(), 20., Icon::ArrowsOut, css::ON_ART.fade(h));
         if r.clicked() && !self.v.expanded && ui.ctx.dragged::<library::DraggedSongs>().is_none() {
             self.expand_player()
         } else if r.secondary_clicked {

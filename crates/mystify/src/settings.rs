@@ -69,8 +69,9 @@ pub(crate) fn setting_hint(ui: &mut Ui, s: &str) {
     let w = (ui.available_width() - 12.).max(60.);
     let l = ui.layout_text(s, &TextStyle::new(12.5).wrap(w));
     let a = row(ui, l.size.y);
-    ui.painter().text(vec2(a.left() + 12., a.top()), &l, faint_color());
-    ui.space(4.);
+    let x = if css::kde() { 15. } else { 12. };
+    ui.painter().text(vec2(a.left() + x, a.top()), &l, faint_color());
+    ui.space(if css::kde() { 12. } else { 4. });
 }
 
 /// Index the actual translated labels as the page lays them out. Jump once per
@@ -123,10 +124,14 @@ impl Desk {
         let a = row(ui, if has_sub { 44. } else { 28. });
         self.v.settings_find.mark(ui, a, label);
         let bar_y = a.top() + if has_sub { 5. } else { 5.5 };
-        ui.painter().fill(rect(a.left(), bar_y, 3.5, 17.), Corner::Capsule, accent_color());
-        text(ui, sub(a, 12., 0., (a.width() - 12.).max(40.), 26.), label, 18., Weight::Bold, WHITE);
+        // Headings of KDE are only text.
+        let x = if css::kde() { 0. } else { 12. };
+        if !css::kde() {
+            ui.painter().fill(rect(a.left(), bar_y, 3.5, 17.), Corner::Capsule, accent_color());
+        }
+        text(ui, sub(a, x, 0., (a.width() - x).max(40.), 26.), label, 18., Weight::Bold, WHITE);
         if has_sub {
-            text(ui, sub(a, 12., 24., (a.width() - 12.).max(40.), 20.), subtitle, 12.5, Weight::Regular, faint_color());
+            text(ui, sub(a, x, 24., (a.width() - x).max(40.), 20.), subtitle, 12.5, Weight::Regular, faint_color());
         }
     }
 
@@ -292,7 +297,7 @@ impl Desk {
         } else if h > 0.01 {
             ui.painter().fill(a, 12., Color::white(0.05 * h));
         }
-        right(ui, sub(b, 0., 0., b.width() - 30., 34.), state, 13.5, Weight::Medium, if open { accent_color().lerp(WHITE, 0.45) } else { MUTED });
+        right(ui, sub(b, 0., 0., b.width() - 30., 34.), state, 13.5, Weight::Medium, if open { accent_color().lerp(text_color(), 0.45) } else { MUTED });
         ui.painter().icon(
             vec2(b.right() - 9., b.center().y),
             17.,

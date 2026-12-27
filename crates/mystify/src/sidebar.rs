@@ -98,8 +98,8 @@ fn sliding_text(ui: &mut Ui, key: &str, a: Rect, s: &str, size: f32, color: Colo
     ui.painter().text(vec2(a.left() - x, y), &l, color);
     let edge = |x| rect(x, a.top(), 16., a.height());
     let left = (x / 16.).min(1.);
-    ui.painter().gradient(edge(a.right() - 16.), 0., panel_color().fade(0.), panel_color(), vec2(1., 0.));
-    ui.painter().gradient(edge(a.left()), 0., panel_color().fade(left), panel_color().fade(0.), vec2(1., 0.));
+    ui.painter().gradient(edge(a.right() - 16.), 0., css::side().unwrap_or_else(panel_color).fade(0.), css::side().unwrap_or_else(panel_color), vec2(1., 0.));
+    ui.painter().gradient(edge(a.left()), 0., css::side().unwrap_or_else(panel_color).fade(left), css::side().unwrap_or_else(panel_color).fade(0.), vec2(1., 0.));
     ui.clip = clip
 }
 /// The outlined button for an artist, `right` aligned. Returns its width and whether it was pressed.
@@ -202,7 +202,7 @@ impl Desk {
             let (r, h) = hit(ui, ("queue-tab", i), a, label);
             let on = ui.ctx.animate_bool(r.id.with("on"), self.v.queue_tab == i as u8, Tuning::SNAP).clamp(0., 1.);
             text(ui, a.expand2(vec2(1., 0.)).translate(vec2(1., 0.)), label, SMALL, Weight::Bold, muted_color().lerp(text_color(), h.max(on)));
-            ui.painter().fill(rect(x, head.top() + 43., w, 1.8), 0.9, SPOTIFY_GREEN.fade(on));
+            ui.painter().fill(rect(x, head.top() + 43., w, 1.8), 0.9, mark_color().fade(on));
             if r.clicked() && self.v.queue_tab != i as u8 {
                 self.v.queue_tab = i as u8;
                 self.v.queue_tab_at = ui.ctx.time
@@ -336,7 +336,7 @@ impl Desk {
         if h > 0.01 {
             let glyph = if on && self.audio.is_playing() { Icon::Pause } else { Icon::Play };
             ui.painter().fill(art, 3.6, Color::black(0.5 * h));
-            ui.painter().icon(art.center(), 20., glyph, WHITE.fade(h));
+            ui.painter().icon(art.center(), 20., glyph, css::ON_ART.fade(h));
             ui.painter().icon(row_menu(b).center(), 20., Icon::Ellipsis, muted_color().fade(h))
         }
         let x = ROW_PAD + 54.5;
@@ -488,7 +488,7 @@ impl Desk {
         self.cover(ui, sub(a, 0., 0., w, photo + 8.), &p.art, false, Icon::User);
         ui.clip = clip;
         ui.painter().gradient(sub(a, 0., 0., w, 72.), 7.2, Color::black(0.55), Color::black(0.), vec2(0., 1.));
-        text(ui, sub(a, PAD, 12., w - 2. * PAD, 22.), tr("About the artist"), TEXT, Weight::Bold, WHITE);
+        text(ui, sub(a, PAD, 12., w - 2. * PAD, 22.), tr("About the artist"), TEXT, Weight::Bold, css::ON_ART);
         if hit(ui, "about", pic, tr("About the artist")).0.clicked() {
             self.open_artist_modal(&p.uri, ui.ctx.time)
         }

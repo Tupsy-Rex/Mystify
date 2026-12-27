@@ -1265,6 +1265,7 @@ pub(super) fn update_primary(
         ui.ctx.request_repaint();
     }
     let body = r.shrink(press * 1.5);
+    let corner = if css::kde() { Corner::Radius(rust_glass::Breeze::RADIUS) } else { Corner::Capsule };
     let flat = ui.ctx.theme.flat.is_some();
     let theme = css::active();
     let op = theme.button_opacity.unwrap_or(1.0);
@@ -1301,19 +1302,19 @@ pub(super) fn update_primary(
                 } else {
                     Color::black(0.22 * (1. - t) * op)
                 };
-                p.shadow(body, Corner::Capsule, 15., glow);
+                p.shadow(body, corner, 15., glow);
             }
-            p.gradient(body, Corner::Capsule, base, bottom, vec2(0.15, 1.));
+            p.gradient(body, corner, base, bottom, vec2(0.15, 1.));
             if flat {
                 if let Some(border) = theme.button_border.filter(|b| b.a > 0.) {
-                    p.stroke(body, Corner::Capsule, 1., border.fade(op));
+                    p.stroke(body, corner, 1., border.fade(op));
                 }
             } else {
                 let border = theme
                     .button_border
                     .unwrap_or_else(|| Color::white(0.18 * (1. - t)))
                     .fade(op);
-                p.stroke(body, Corner::Capsule, 1., border);
+                p.stroke(body, corner, 1., border);
             }
         }
         if t > 0.01 {
@@ -1369,6 +1370,7 @@ pub(super) fn update_secondary(ui: &mut Ui, slot: Rect, label: &str) -> bool {
         .ctx
         .animate_bool(id.with("down"), response.held, Tuning::PRESS);
     let body = slot.shrink(press * 1.5);
+    let corner = if css::kde() { Corner::Radius(rust_glass::Breeze::RADIUS) } else { Corner::Capsule };
     let flat = ui.ctx.theme.flat.is_some();
     let theme = css::active();
     let op = theme.button_opacity.unwrap_or(1.0);
@@ -1401,8 +1403,8 @@ pub(super) fn update_secondary(ui: &mut Ui, slot: Rect, label: &str) -> bool {
         (top.fade(op), bottom.fade(op), border, fg)
     };
     let mut p = ui.painter();
-    p.gradient(body, Corner::Capsule, top, bottom, vec2(0.15, 1.));
-    p.stroke(body, Corner::Capsule, 1., border);
+    p.gradient(body, corner, top, bottom, vec2(0.15, 1.));
+    p.stroke(body, corner, 1., border);
     drop(p);
     center(
         ui,

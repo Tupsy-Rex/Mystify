@@ -170,6 +170,8 @@ pub(crate) struct Paint {
     pub glass_tint: f32,
     pub reduce_transparency: bool,
     pub flat: Option<Color>,
+    pub breeze: Option<crate::theme::Breeze>,
+    pub recolor: Vec<(Color, Color)>,
     pub software: bool,
     pub light_glass: bool,
     pub increase_contrast: bool,
@@ -338,12 +340,19 @@ impl Painter<'_> {
         [r.min.x * s, r.min.y * s, r.max.x * s, r.max.y * s]
     }
 
+    /// The color that is drawn for `c`, with the opacity of the painter.
+    fn tone(&self, c: Color) -> [f32; 4] {
+        let as_other = self.paint.recolor.iter().find(|(from, _)| (from.r, from.g, from.b) == (c.r, c.g, c.b));
+        as_other.map_or(c, |(_, to)| to.alpha(c.a)).fade(self.opacity).to_array()
+    }
+
     fn base(&self, r: Rect, color: Color) -> ShapeInst {
+        let color = self.tone(color);
         ShapeInst {
             rect: self.px(r),
             uv: [0.0; 4],
-            color: color.fade(self.opacity).to_array(),
-            color2: color.fade(self.opacity).to_array(),
+            color,
+            color2: color,
             radius: [0.0; 2],
             stroke: 0.0,
             soft: 0.0,
@@ -372,6 +381,13 @@ impl Painter<'_> {
     }
 
     fn round(&self, s: &mut ShapeInst, r: Rect, corner: Corner) {
+        let corner = match corner {
+            // Nothing in Breeze is rounder than its controls, apart from circles.
+            Corner::Radius(c) if self.paint.breeze.is_some() && c * 2.0 < r.width().min(r.height()) => {
+                Corner::Radius(c.min(crate::theme::Breeze::RADIUS))
+            }
+            corner => corner,
+        };
         let (rad, n) = corner.resolve(r.size());
         s.radius = [rad.x * self.paint.ppp, rad.y * self.paint.ppp];
         s.power = n;
@@ -427,7 +443,7 @@ impl Painter<'_> {
     ) {
         let mut s = self.base(rect, start);
         self.round(&mut s, rect, corner.into());
-        s.color2 = end.fade(self.opacity).to_array();
+        s.color2 = self.tone(end);
         s.uv = [direction.x, direction.y, 0.0, 0.0];
         self.push(s, ANY_IMAGE);
     }
@@ -471,7 +487,7 @@ impl Painter<'_> {
         end_color: Color,
     ) {
         let mut s = self.base(Rect::from_center_size(center, Vec2::splat(radius * 2.0)), start_color);
-        s.color2 = end_color.fade(self.opacity).to_array();
+        s.color2 = self.tone(end_color);
         s.radius = [start, sweep.clamp(0.0, std::f32::consts::TAU)];
         s.stroke = width * 0.5 * self.paint.ppp;
         s.kind = ARC;
@@ -500,6 +516,8 @@ impl Painter<'_> {
     /// multiplied by `tint`.
     pub fn image(&mut self, rect: Rect, corner: impl Into<Corner>, image: ImageId, uv: Rect, tint: Color) {
         let mut s = self.base(rect, tint);
+        s.color = tint.fade(self.opacity).to_array();
+        s.color2 = s.color;
         self.round(&mut s, rect, corner.into());
         s.uv = [uv.min.x, uv.min.y, uv.max.x, uv.max.y];
         s.kind = IMAGE;
@@ -606,14 +624,14 @@ impl Painter<'_> {
             s.kind = if e.color { SPRITE } else { GLYPH };
             match sung.lit {
                 Lit::Part(part) if part > 0.0 => {
-                    s.color = colors[0].lerp(colors[1], part.min(1.0)).fade(self.opacity).to_array();
+                    s.color = self.tone(colors[0].lerp(colors[1], part.min(1.0)));
                 }
                 Lit::Part(_) => (),
                 Lit::Edge { at, soft } => {
                     let (x, reach) = (across(at), (soft.abs() * scale * ppp).max(0.5));
                     // On the left is what was sung, from right to left it is the other way round.
                     let [left, right] = if soft < 0.0 { colors } else { [colors[1], colors[0]] };
-                    let pick = |c: Color| c.fade(self.opacity).to_array();
+                    let pick = |c: Color| self.tone(c);
                     if x - reach >= max.x || e.color && x >= (min.x + max.x) * 0.5 {
                         s.color = pick(left);
                     } else if x + reach <= min.x || e.color {
@@ -693,9 +711,12 @@ impl Painter<'_> {
                 None if lens => continue,
                 None => face,
             };
-            let corner = match sh.corner {
-                Corner::Radius(r) => Corner::Radius(r.min(RADIUS)),
-                corner => corner,
+            let breeze = self.paint.breeze.filter(|_| !lens);
+            let corner = match (sh.corner, breeze) {
+                (Corner::Radius(r), None) => Corner::Radius(r.min(RADIUS)),
+                (Corner::Radius(r), Some(_)) => Corner::Radius(r.min(crate::theme::Breeze::RADIUS)),
+                (_, Some(_)) => Corner::Radius(crate::theme::Breeze::RADIUS),
+                (corner, None) => corner,
             };
             // Controls lie flat, only what floats over the content casts a shadow.
             if m.shadow > 0.2 {
@@ -703,6 +724,10 @@ impl Painter<'_> {
                 self.shadow(under, corner, m.shadow_radius, Color::black(0.5 * g.presence));
             }
             self.fill(sh.rect, corner, color.fade(g.presence));
+            // Panels of the layout have square corners, and lines of their own between them.
+            if let Some(b) = breeze.filter(|_| !matches!(corner, Corner::Radius(r) if r <= 0.0)) {
+                self.stroke(sh.rect, corner, 1.0, b.border.fade(g.presence));
+            }
         }
     }
 

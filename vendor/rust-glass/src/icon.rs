@@ -132,6 +132,10 @@ icons! {
     ArrowsIn: Line "M20 10 H14 V4 M14 10 L21 3 M4 14 H10 V20 M10 14 L3 21";
 }
 
+/// Draws icons that come from somewhere else, such as the icon theme of the desktop. Returns a
+/// coverage mask with this many pixels on each side, or `None` where the built in icon is to stay.
+pub type IconSource = std::sync::Arc<dyn Fn(Icon, u32) -> Option<Vec<u8>> + Send + Sync>;
+
 impl Icon {
     /// Coverage mask of `px` by `px` pixels.
     pub fn rasterize(self, px: u32) -> (Vec<u8>, u32, u32) {

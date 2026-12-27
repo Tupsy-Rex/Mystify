@@ -432,7 +432,9 @@ pub(crate) fn autoscroll_velocity(delta: f32) -> f32 {
         let dark = ui.surface.darkness();
         let base = Color::black(0.38).lerp(Color::white(0.30), dark);
         let lit = Color::black(0.55).lerp(Color::white(0.52), dark);
-        let alpha = s.bar.value;
+        // Breeze keeps them in sight.
+        let breeze = ui.ctx.theme.breeze;
+        let alpha = if breeze.is_some() { 1.0 } else { s.bar.value };
         for (a, bar_id, hot, start, len) in bars {
             let glow = ui.ctx.animate_bool(bar_id.with("glow"), hot, Tuning::SNAP);
             let bw = 7.2;
@@ -442,6 +444,11 @@ pub(crate) fn autoscroll_velocity(delta: f32) -> f32 {
             } else {
                 Rect { min: vec2(start, view.max.y - i - bw), max: vec2(start + len, view.max.y - i) }
             };
+            if let Some(b) = breeze {
+                let rest = b.view.lerp(b.text.alpha(1.0), 0.32);
+                ui.painter().fill(r.shrink(0.6), Corner::Capsule, rest.lerp(b.highlight.lerp(b.text, 0.25), glow));
+                continue;
+            }
             ui.painter().fill(r, Corner::Capsule, base.lerp(lit, glow).fade(alpha));
         }
         ui.ctx.set(id, s);

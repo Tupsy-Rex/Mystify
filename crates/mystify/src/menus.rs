@@ -738,7 +738,7 @@ fn menu_rows(ui: &mut Ui, entries: Vec<Entry>) -> Rows {
             let icon_color = if danger || entry.icon == Icon::Heart {
                 PINK
             } else {
-                MUTED.lerp(WHITE, hv)
+                muted_color().lerp(text_color(), hv)
             };
             let text_color = if danger {
                 PINK
@@ -761,7 +761,7 @@ fn menu_rows(ui: &mut Ui, entries: Vec<Entry>) -> Rows {
                     vec2(item.right() - 17., item.center().y),
                     15.,
                     Icon::ChevronRight,
-                    MUTED.lerp(WHITE, hv),
+                    muted_color().lerp(ui_kit::text_color(), hv),
                 );
                 label_right -= 22.;
             }

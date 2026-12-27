@@ -737,7 +737,7 @@ impl Desk {
                 readout(ui, graph, x, PRO_FREQ[i], v);
             }
             if !tight || k % 2 == 0 {
-                center(ui, rect(x - 24., graph.bottom() + 6., 48., 20.), LABELS[i], 12., Weight::Medium, muted_color().lerp(WHITE, hot));
+                center(ui, rect(x - 24., graph.bottom() + 6., 48., 20.), LABELS[i], 12., Weight::Medium, muted_color().lerp(text_color(), hot));
             }
         }
         changed
@@ -810,7 +810,7 @@ fn undo_button(ui: &mut Ui, a: Rect, redo: bool) -> bool {
     let (r, hot) = hit(ui, "eq-undo", a, label);
     let scale = (1. - 0.1 * press(ui, &r)) * if redo { -1. } else { 1. };
     let point = |x: f32, y: f32| a.center() + vec2(x * scale, y);
-    let c = muted_color().lerp(WHITE, hot);
+    let c = muted_color().lerp(text_color(), hot);
     let mut p = ui.painter();
     p.fill(a, Corner::Capsule, Color::white(0.1 * hot));
     for (x, y) in [(-3., -8.), (-3., 0.), (2., -4.)] {

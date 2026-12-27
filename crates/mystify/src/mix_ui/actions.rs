@@ -143,7 +143,7 @@ impl Desk {
                     tr(cancel),
                     14.,
                     Weight::Bold,
-                    MUTED.lerp(WHITE, h),
+                    muted_color().lerp(text_color(), h),
                 );
                 cancel_clicked |= r.clicked();
                 accepted = green_button(ui, "mix-accept", primary, tr(accept), true);

@@ -59,10 +59,15 @@ impl Desk {
                 );
                 let retry = row(ui, 36.);
                 let b = sub(retry, (retry.width() - 120.) * 0.5, 0., 120., 32.);
-                let (r, h) = hit(ui, "friends-retry", b, tr("Try again"));
-                ui.painter().fill(b, Corner::Capsule, Color::white(0.10 + 0.08 * h));
-                center(ui, b, tr("Try again"), 12.5, Weight::Semibold, WHITE);
-                if r.clicked() {
+                let again = if css::kde() {
+                    pill(ui, "friends-retry", b, tr("Try again"), None, false)
+                } else {
+                    let (r, h) = hit(ui, "friends-retry", b, tr("Try again"));
+                    ui.painter().fill(b, Corner::Capsule, Color::white(0.10 + 0.08 * h));
+                    center(ui, b, tr("Try again"), 12.5, Weight::Semibold, WHITE);
+                    r.clicked()
+                };
+                if again {
                     self.refresh_friends(true);
                 }
                 return;
@@ -192,7 +197,7 @@ impl Desk {
                 if track_r.clicked() {
                     self.visit(route);
                 }
-                muted_color().lerp(WHITE, track_h)
+                muted_color().lerp(text_color(), track_h)
             } else {
                 muted_color()
             };
@@ -223,7 +228,7 @@ impl Desk {
                 if artist_r.clicked() {
                     self.visit(route);
                 }
-                muted_color().lerp(WHITE, artist_h)
+                muted_color().lerp(text_color(), artist_h)
             } else {
                 muted_color()
             };
@@ -263,7 +268,7 @@ impl Desk {
                 if ctx_r.clicked() {
                     self.visit(route);
                 }
-                muted_color().lerp(WHITE, ctx_h)
+                muted_color().lerp(text_color(), ctx_h)
             } else {
                 muted_color()
             };

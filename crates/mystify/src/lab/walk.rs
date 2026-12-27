@@ -708,6 +708,180 @@ async fn spotify_version() {
     assert!(w.host.ctx.theme.flat.is_none() && w.desk().look == Look::default());
     w.save("sp-29-back-to-glass");
 }
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn kde_version() {
+    kde_pictures("kde", css::KdeColors::BREEZE_DARK).await
+}
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn kde_light() {
+    kde_pictures("light", css::KdeColors::BREEZE_LIGHT).await
+}
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE, a GPU and KDE"]
+async fn kde_of_this_desktop() {
+    kde_pictures("desk", system_theme::kde().expect("KDE").colors).await
+}
+#[cfg(target_os = "linux")]
+async fn kde_pictures(to: &str, colors: css::KdeColors) {
+    let mut w = Walk::new((1280, 820)).await;
+    w.host.ctx.theme.scroll_bars = true;
+    system_theme::pretend(colors, "breeze");
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Kde);
+    w.play("water", 1, 74_000, true).await;
+    for (name, route) in [
+        ("1-home", Route::home()),
+        ("2-playlist", list("m_road")),
+        ("3-search", Route::Search("ода".into())),
+        ("4-settings", Route::Settings),
+    ] {
+        w.go(route).await;
+        w.save(&format!("{to}-{name}"));
+    }
+    assert!(w.host.ctx.theme.breeze.is_some() && css::kde() && css::spotify());
+    w.click("Appearance");
+    w.wait().await;
+    w.save(&format!("{to}-5-appearance"));
+    w.click("Performance");
+    w.wait().await;
+    w.scroll_to("Energy saver, 30 fps", 560.).await;
+    w.save(&format!("{to}-6-controls"));
+    w.go(list("m_road")).await;
+    w.desk().v.pane = Pane::Queue;
+    w.wait().await;
+    w.click("Sort and view");
+    w.wait().await;
+    w.save(&format!("{to}-7-queue-menu"));
+    w.desk().v.pane = Pane::Details;
+    w.wait().await;
+    w.save(&format!("{to}-8-song"));
+    w.desk().v.expanded = true;
+    w.wait().await;
+    w.save(&format!("{to}-9-large"));
+    w.desk().v.expanded = false;
+    w.wait().await;
+    // The desktop changes its colors while the app runs.
+    let other = if colors.light() { css::KdeColors::BREEZE_DARK } else { css::KdeColors::BREEZE_LIGHT };
+    system_theme::pretend(other, "breeze");
+    w.wait().await;
+    w.wait().await;
+    assert_eq!((css::light(), w.host.ctx.theme.dark), (other.light(), !other.light()));
+    assert_eq!(css::active().text, Some(other.text));
+    w.save(&format!("{to}-a-switched"));
+    // Then only its icons.
+    for icons in std::env::var("ICON_THEMES").unwrap_or_default().split(',').filter(|i| !i.is_empty()) {
+        system_theme::pretend(colors, icons);
+        w.wait().await;
+        w.wait().await;
+        assert_eq!(w.desk().v.kde_icons.as_deref(), Some(icons));
+        w.save(&format!("{to}-b-{icons}"));
+    }
+    // The other versions get their own widgets back.
+    for skin in [Skin::Spotify, Skin::Glass] {
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.wait().await;
+        assert!(w.host.ctx.theme.breeze.is_none() && !css::kde());
+        assert!(w.host.ctx.theme.dark && w.host.ctx.theme.recolor.is_empty());
+        assert_eq!(w.host.ctx.text.sans, themes::FONT);
+    }
+}
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn kde_more_dark() {
+    kde_more("more-dark", css::KdeColors::BREEZE_DARK).await
+}
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn kde_more_light() {
+    kde_more("more-light", css::KdeColors::BREEZE_LIGHT).await
+}
+/// Everything that is not a plain page.
+#[cfg(target_os = "linux")]
+async fn kde_more(to: &str, colors: css::KdeColors) {
+    let mut w = Walk::new((1280, 820)).await;
+    w.host.ctx.theme.scroll_bars = true;
+    system_theme::pretend(colors, "breeze");
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Kde);
+    w.play("water", 1, 74_000, true).await;
+    for (name, route) in [
+        ("01-artist", Route::item("spotify:artist:juno")),
+        ("02-library", Route::library()),
+        ("03-browse", Route::Search(String::new())),
+        ("04-recents", Route::Recents(0)),
+        ("05-files", Route::Files),
+        ("06-error", Route::item(BAD_OFFLINE)),
+        ("07-show", Route::item("spotify:show:pod_city")),
+    ] {
+        w.go(route).await;
+        w.save(&format!("{to}-{name}"));
+    }
+    w.go(list("m_road")).await;
+    for (name, pane) in [("10-lyrics", Pane::Lyrics), ("11-devices", Pane::Connect), ("12-output", Pane::AudioOutput), ("13-friends", Pane::Friends)] {
+        w.desk().v.pane = pane;
+        w.wait().await;
+        w.save(&format!("{to}-{name}"));
+    }
+    w.desk().v.pane = Pane::None;
+    w.wait().await;
+    w.right_press(vec2(700., 500.));
+    w.wait().await;
+    w.save(&format!("{to}-20-song-menu"));
+    w.tap(Key::Escape);
+    w.wait().await;
+    w.click("More controls");
+    w.wait().await;
+    w.save(&format!("{to}-21-player-menu"));
+    w.tap(Key::Escape);
+    w.wait().await;
+    w.click("Name & details");
+    w.wait().await;
+    w.save(&format!("{to}-22-dialog"));
+    w.tap(Key::Escape);
+    w.wait().await;
+    w.desk().open_dj();
+    w.wait().await;
+    w.save(&format!("{to}-23-dj"));
+    let p = w.desk().dj.anchor.center();
+    w.press(p);
+    w.wait().await;
+    w.go(Route::Settings).await;
+    w.click("Audio");
+    w.wait().await;
+    w.save(&format!("{to}-30-audio"));
+    w.click("System");
+    w.wait().await;
+    w.save(&format!("{to}-31-system"));
+    w.desk().v.unfolded.insert("equalizer");
+    w.click("All");
+    w.scroll_to("Equalizer", 100.).await;
+    w.save(&format!("{to}-32-equalizer"));
+    w.go(Route::home()).await;
+    w.desk().v.expanded = true;
+    w.desk().v.pane = Pane::Lyrics;
+    w.wait().await;
+    w.save(&format!("{to}-40-stage-lyrics"));
+    struct Mini<'a>(&'a mut Desk, Option<ImageId>, bool);
+    impl App for Mini<'_> {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            let glow = *self.1.get_or_insert_with(|| glow(ctx));
+            self.0.mini_ui(ctx, glow, self.2);
+        }
+    }
+    let out = w.out.clone();
+    for (name, size, lyrics) in [("bar", (472, 148), false), ("cover", (320, 320), false), ("lyrics", (472, 420), true)] {
+        let mut host = Headless::new(size.0 * 2, size.1 * 2, 2.).expect("a GPU");
+        let mut mini = Mini(w.desk(), None, lyrics);
+        host.step(&mut mini, 0.02, &[E::Focus(true)]);
+        host.settle(&mut mini, 1.);
+        image::RgbaImage::from_raw(size.0 * 2, size.1 * 2, host.pixels()).unwrap().save(out.join(format!("{to}-50-mini-{name}.png"))).unwrap();
+    }
+}
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
 async fn spotify_sidebar() {

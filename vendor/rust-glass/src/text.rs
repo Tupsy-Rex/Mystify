@@ -307,6 +307,11 @@ pub struct TextEngine {
     grown: bool,
     pending_system: Option<std::sync::mpsc::Receiver<(fontdb::Database, String, String)>>,
     added_fonts: Vec<Vec<u8>>,
+    /// Icons drawn in another way than the built in ones.
+    icons: Option<crate::icon::IconSource>,
+    /// Draws small medium and semibold text as regular, as some desktops only know regular and
+    /// bold. Call [`Self::add_font`] after a change, which forgets text laid out before.
+    pub regular: bool,
 }
 
 impl Default for TextEngine {
@@ -384,6 +389,8 @@ impl TextEngine {
             grown: false,
             pending_system,
             added_fonts: Vec::new(),
+            icons: None,
+            regular: false,
         }
     }
 
@@ -553,7 +560,11 @@ impl TextEngine {
         } else {
             (self.sans.clone(), self.sans_companion.clone())
         };
-        let mut attrs = Attrs::new().family(Family::Name(&family)).weight(CtWeight(st.weight.value()));
+        let weight = match st.weight {
+            Weight::Medium | Weight::Semibold if self.regular && st.size < 17.0 => Weight::Regular,
+            weight => weight,
+        };
+        let mut attrs = Attrs::new().family(Family::Name(&family)).weight(CtWeight(weight.value()));
         if display && st.weight == Weight::Black {
             // Spotify's large display headings use tighter tracking.
             attrs = attrs.letter_spacing(-0.04);
@@ -682,13 +693,23 @@ impl TextEngine {
         entry
     }
 
+    /// Lets `icons` draw the icons it has. `None` brings the built in ones back.
+    pub fn set_icons(&mut self, icons: Option<crate::icon::IconSource>) {
+        if self.icons.is_some() || icons.is_some() {
+            self.icons = icons;
+            // The atlas starts over with the next frame, and with it every icon.
+            self.full = true;
+        }
+    }
+
     /// Icon rasterized at `px` by `px` pixels.
     pub(crate) fn icon(&mut self, icon: Icon, px: u32) -> Option<AtlasEntry> {
         let k = Key::Icon(icon, px);
         if let Some(e) = self.atlas.get(&k) {
             return *e;
         }
-        let (data, w, h) = icon.rasterize(px);
+        let own = self.icons.as_ref().and_then(|draw| draw(icon, px)).filter(|mask| mask.len() == (px * px) as usize);
+        let (data, w, h) = own.map_or_else(|| icon.rasterize(px), |mask| (mask, px, px));
         let entry = self.insert(false, w, h, &data, Vec2::ZERO);
         self.atlas.insert(k, entry);
         entry

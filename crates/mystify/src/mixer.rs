@@ -502,7 +502,7 @@ impl Desk {
             }
             let w = ui.ctx.measure(label, 14., Weight::Semibold).x + 51.;
             let rect = sub(a, x, 0., w, 32.);
-            let clicked = if n == 1 { mix_button(ui, rect, on) } else { pill(ui, ("tool", n), rect, label, Some(i), false) };
+            let clicked = if n == 1 && css::kde() { pill(ui, "mix", rect, label, Some(i), on) } else if n == 1 { mix_button(ui, rect, on) } else { pill(ui, ("tool", n), rect, label, Some(i), false) };
             if clicked {
                 match n {
                     0 => {

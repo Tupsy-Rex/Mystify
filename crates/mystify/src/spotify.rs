@@ -9,6 +9,8 @@ use shell::{PAGE_MIN, RAIL, SLIDE};
 
 const TOP: f32 = 64.;
 const BAR: f32 = 80.;
+/// The tool bar of the KDE version.
+const TOOLS: f32 = 48.;
 /// From the edge of the page panel to what is on it.
 pub const SIDE: f32 = 24.;
 /// The panels. Themes change them, like the two below.
@@ -30,7 +32,8 @@ pub fn head_cover(w: f32) -> f32 {
     if w < 600. { 115. } else if w < 860. { 162. } else { 208. }
 }
 fn slab(id: &str, a: Rect, radius: f32, has_bg: bool) -> Panel {
-    let tint = if has_bg { panel_color().fade(0.70) } else { panel_color() };
+    let side = css::side().unwrap_or_else(panel_color);
+    let tint = if has_bg { side.fade(0.70) } else { side };
     let plain = Material { tint: Some(tint), shadow: 0., ..Material::REGULAR };
     Panel::new(id, a).padding(0.).corner(radius).material(plain)
 }
@@ -66,7 +69,8 @@ impl Desk {
         let pane = slide(ctx, "inspector", pane_mode);
         let expand = slide(ctx, "expand", self.v.expanded);
 
-        let (top, bottom) = (strip + TOP, s.bottom() - BAR);
+        let tools = if css::kde() { TOOLS } else { TOP };
+        let (top, bottom) = (strip + tools, s.bottom() - BAR);
         let h = bottom - top;
         let shelf_w = lerp(self.library_width(room), RAIL, fold);
         let full_page = mix_editor && mix_full >= 0.999;
@@ -120,8 +124,13 @@ impl Desk {
         ];
 
         let has_bg = self.has_background();
+        if css::kde() && !has_bg {
+            // It shows through the gaps, as the lines between tool bar, panels and player.
+            let line = css::breeze().map_or(Color::TRANSPARENT, |b| b.border);
+            ctx.background().fill(rect(0., top - 1., s.width(), h + 2.), 0., line);
+        }
         if expand < 0.999 {
-            self.top_bar(ctx, rect(0., strip, s.width(), TOP), 1. - expand);
+            self.top_bar(ctx, rect(0., strip, s.width(), tools), 1. - expand);
             if !full_page && !auto_hide {
                 slab("library", shelf, t.radius, has_bg).presence(1. - expand).show(ctx, |ui| {
                     ui.clip = ui.clip.intersect(shelf);
@@ -156,7 +165,8 @@ impl Desk {
         }
         if auto_hide {
             if hover_t > 0.005 {
-                let tint = if has_bg { panel_color().fade(0.92) } else { panel_color() };
+                let side = css::side().unwrap_or_else(panel_color);
+                let tint = if has_bg { side.fade(0.92) } else { side };
                 let elevated = Material { tint: Some(tint), shadow: 18., ..Material::REGULAR };
                 Panel::new("library", shelf)
                     .padding(0.)
@@ -196,7 +206,7 @@ impl Desk {
             region(ctx, "player", bar, |ui| {
                 ui.opacity = 1. - expand;
                 if has_bg {
-                    ui.painter().fill(bar, 0., Color::black(0.38));
+                    ui.painter().fill(bar, 0., css::veil(0.38));
                 }
                 self.spotify_bar(ui, bar)
             });
@@ -220,6 +230,10 @@ impl Desk {
     pub fn cover_color(&self, art: Option<(&ImageSet, Option<u32>)>) -> Color {
         let hex = art.and_then(|(art, color)| color.or_else(|| self.art.color(art))).unwrap_or(0x535353);
         let (hue, sat, value) = Color::hex(hex).to_hsv();
+        if css::light() {
+            // Dark text lies on it there.
+            return Color::from_hsv(hue, sat * 0.42, 0.88);
+        }
         Color::from_hsv(hue, sat, value.clamp(0.25, 0.62))
     }
     /// Compact sticky title bar that fades in over the page as a profile scrolls.
@@ -280,7 +294,7 @@ impl Desk {
         };
         let home = matches!(self.route, Route::Home(_));
         let (tint, head) = match (art, page.as_deref()) {
-            (Some(_), Some(p)) if p.playback().is_some_and(|p| p.1 == LIKED) => (Color::hex(0x5038a0), SIDE * 2. + head_cover(a.width() - 2. * SIDE)),
+            (Some(_), Some(p)) if p.playback().is_some_and(|p| p.1 == LIKED) => (if css::light() { Color::hex(0xc9bff0) } else { Color::hex(0x5038a0) }, SIDE * 2. + head_cover(a.width() - 2. * SIDE)),
             (Some(art), Some(p)) => (self.cover_color(Some((art, p.color()))), SIDE * 2. + head_cover(a.width() - 2. * SIDE)),
             _ if home => (self.cover_color(self.audio.now_playing.as_ref().map(|t| (&t.art, t.color))).lerp(panel_color(), 0.45), 0.),
             _ => (panel_color(), 0.),
@@ -328,33 +342,40 @@ impl Desk {
         region(ctx, "top-bar", a, |ui| {
             ui.opacity = shown;
             if has_bg {
-                ui.painter().fill(a, 0., Color::black(0.32));
+                ui.painter().fill(a, 0., css::veil(0.32));
             }
             let w = a.width();
-            self.history_buttons(ui, sub(a, 12., 16., 72., 32.));
+            // Height of the search, where it begins, and how much higher the icons are than usual.
+            let kde = css::kde();
+            let (tall, y, up) = if kde { (34., 7., 8.) } else { (48., 8., 0.) };
+            self.history_buttons(ui, sub(a, 12., 16. - up, 72., 32.));
             let field = (w * 0.36).clamp(220., 474.);
             let x = ((w - field - 56.) * 0.5).max(96.);
-            let b = sub(a, x, 8., 48., 48.);
+            let b = sub(a, x + 48. - tall, y, tall, tall);
             let (r, h) = hit(ui, "Home", b, tr("Home"));
             let on = matches!(self.route, Route::Home(_));
-            ui.painter().fill(b.expand(h), Corner::Capsule, raised_color().lerp(hover_color(), h));
-            ui.painter().icon(b.center(), 24., Icon::Home, if on { text_color() } else { muted_color().lerp(text_color(), h) });
+            if kde {
+                tool_button(&mut ui.painter(), b, h, on as u8 as f32, 0.)
+            } else {
+                ui.painter().fill(b.expand(h), Corner::Capsule, raised_color().lerp(hover_color(), h));
+            }
+            ui.painter().icon(b.center(), if kde { 22. } else { 24. }, Icon::Home, if on || kde { text_color() } else { muted_color().lerp(text_color(), h) });
             if r.clicked() {
                 self.visit(Route::home())
             }
-            ui.in_rect("find", sub(a, x + 56., 8., field, 48.), |ui| {
-                let usual = std::mem::replace(&mut ui.ctx.theme.control_height, 48.);
+            ui.in_rect("find", sub(a, x + 56., y, field, tall), |ui| {
+                let usual = std::mem::replace(&mut ui.ctx.theme.control_height, tall);
                 self.search_box(ui, field, tr("What do you want to play?"));
                 ui.ctx.theme.control_height = usual
             });
             let right_of_search = x + 56. + field;
             let mut x = w - 44.;
-            self.me(ui, sub(a, x, 16., 32., 32.));
+            self.me(ui, sub(a, x, 16. - up, 32., 32.));
             x -= 40.;
             if icon(
                 ui,
                 "friends-toggle",
-                sub(a, x, 14., 36., 36.),
+                sub(a, x, 14. - up, 36., 36.),
                 Icon::User,
                 tr("Listening activity"),
                 self.v.pane == Pane::Friends,
@@ -367,12 +388,12 @@ impl Desk {
                 (Icon::Clock, "History", Route::Listening, self.route == Route::Listening),
             ] {
                 x -= 40.;
-                if icon(ui, label, sub(a, x, 14., 36., 36.), i, tr(label), on) {
+                if icon(ui, label, sub(a, x, 14. - up, 36., 36.), i, tr(label), on) {
                     self.visit(route)
                 }
             }
             x -= 42.;
-            self.dj_button(sub(a, x, 14., 36., 36.));
+            self.dj_button(sub(a, x, 14. - up, 36., 36.));
             // As many as fit next to the search. All of them are in the menu of the player as well.
             for b in self.extensions.buttons().into_iter().filter(|b| b.place == extensions::Place::Topbar) {
                 x -= 40.;
@@ -380,7 +401,7 @@ impl Desk {
                     break;
                 }
                 let old = std::mem::replace(&mut ui.enabled, !b.disabled);
-                if icon(ui, ("extension", b.run, b.id), sub(a, x, 14., 36., 36.), b.icon, &b.label, b.active) {
+                if icon(ui, ("extension", b.run, b.id), sub(a, x, 14. - up, 36., 36.), b.icon, &b.label, b.active) {
                     self.extensions.press(b.run, b.id)
                 }
                 ui.enabled = old
@@ -477,7 +498,7 @@ impl Desk {
         let color = self.cover_color(Some((&song.art, song.color)));
         region(ctx, "lyrics-page", a, |ui| {
             ui.opacity = shown;
-            ui.painter().fill(a, 8., color);
+            ui.painter().fill(a, if css::kde() { 0. } else { 8. }, color);
             let pad = if a.width() < 700. { 24. } else { 64. };
             self.verse(ui, a.shrink2(vec2(pad, 16.)), song, self.audio.position_ms, true);
             if icon(ui, "close-lyrics", sub(a, a.width() - 48., 12., 36., 36.), Icon::Close, tr("Close panel"), false) {

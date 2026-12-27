@@ -95,6 +95,8 @@ pub trait App {
     /// own frame. Corners stay square when maximized, in full screen and where
     /// the surface cannot be transparent. Read when the window is created.
     fn corner_radius(&self) -> f32 { 0.0 }
+    /// Whether the desktop draws the frame at the moment. Corners are square then.
+    fn framed(&self) -> bool { false }
     /// Minimum time between scheduled frames. None allows display refresh rate.
     fn frame_limit(&self) -> Option<Duration> { None }
     /// How much larger than usual the interface is drawn. It stops where the window
@@ -820,7 +822,7 @@ impl<A: App> Host<A> {
         let news = !self.ctx.uploads.is_empty() || self.ctx.text.has_news();
         let mut same = false;
         if let Some(renderer) = &mut live.renderer {
-            let data = self.ctx.paint.data.hash(if live.corner <= 0.0 { 0.0 } else { live.corner * ppp });
+            let data = self.ctx.paint.data.hash(if live.corner <= 0.0 || self.app.framed() { 0.0 } else { live.corner * ppp });
             same = std::mem::replace(&mut self.last_data, (data, renderer.quality_step())) == (data, renderer.quality_step())
                 && !news
                 && !self.present
@@ -862,6 +864,7 @@ impl<A: App> Host<A> {
             enc = Instant::now();
             let view = frame.texture.create_view(&Default::default());
             let square = live.corner <= 0.0
+                || self.app.framed()
                 || live.window.is_maximized()
                 || live.window.fullscreen().is_some();
             renderer.corner = if square { 0.0 } else { live.corner * ppp };

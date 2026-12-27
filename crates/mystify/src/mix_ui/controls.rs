@@ -172,7 +172,7 @@ fn control<T: Copy + PartialEq>(
     } else if customise {
         ("Customise", Color::hex(GREEN))
     } else {
-        (labels[selected], MUTED.lerp(WHITE, hover))
+        (labels[selected], muted_color().lerp(text_color(), hover))
     };
     let l = clamp(ui, shown, 14., Weight::Regular, space, 1);
     let c = tint.fade(op);

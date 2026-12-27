@@ -176,7 +176,7 @@ impl Thought {
                     c + vec2(dx, -v),
                     c + vec2(0., v),
                     1.6,
-                    ICE.fade(0.72 + 0.28 * hover),
+                    ice().fade(0.72 + 0.28 * hover),
                 );
             }
         } else if let Some(node) = ui.access(ui.make_id("status"), Role::Label, a) {
@@ -193,13 +193,13 @@ impl Thought {
         );
         ui.opacity = base * (2. * settle - 1.).abs();
         let color = WHITE
-            .lerp(ICE, settle)
+            .lerp(ice(), settle)
             .fade((lerp(breath, 0.88, settle) + hover * 0.08).min(1.));
         text(ui, title, label, size, Weight::Semibold, color);
         ui.opacity = base;
         ui.painter()
             .fill(badge, 6., Color::white(0.10 - settle * 0.04));
-        ui.painter().text_centered(badge, &timer, ICE, 1.);
+        ui.painter().text_centered(badge, &timer, ice(), 1.);
     }
 }
 
@@ -227,7 +227,7 @@ fn step(ui: &mut Ui, row: Rect, label: &str, active: bool, connected: bool, time
             c - vec2(0., row.height() - 8.),
             c - vec2(0., 8.),
             1.,
-            ICE.fade(0.32),
+            ice().fade(0.32),
         );
     }
     if active {
@@ -235,7 +235,7 @@ fn step(ui: &mut Ui, row: Rect, label: &str, active: bool, connected: bool, time
         p.fill(
             Rect::from_center_size(c, Vec2::splat(11. + 2. * pulse)),
             Corner::Capsule,
-            ICE.fade(0.14),
+            ice().fade(0.14),
         );
         p.fill(
             Rect::from_center_size(c, Vec2::splat(5.5)),
@@ -243,12 +243,12 @@ fn step(ui: &mut Ui, row: Rect, label: &str, active: bool, connected: bool, time
             WHITE.fade(0.7 + 0.3 * pulse),
         );
     } else {
-        let ink = Color::hex(0x87ffdc);
+        let ink = if css::kde() { accent_color() } else { Color::hex(0x87ffdc) };
         let bend = c + vec2(-1., 3.);
         p.line(c + vec2(-4.5, -0.5), bend, 1.7, ink);
         p.line(bend, c + vec2(5., -3.), 1.7, ink);
     }
-    let ink = if active { WHITE } else { ICE.fade(0.85) };
+    let ink = if active { WHITE } else { ice().fade(0.85) };
     text(
         ui,
         sub(row, 32., 0., row.width() - 32., row.height()),

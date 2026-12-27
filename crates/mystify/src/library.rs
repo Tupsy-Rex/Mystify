@@ -389,7 +389,7 @@ impl Desk {
             let c = sub(b, n as f32 * (cell + 4.), 0., cell, 48.);
             let (r, h) = hit(ui, label, c, tr(label));
             let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP);
-            let color = muted_color().lerp(WHITE, h.max(t));
+            let color = muted_color().lerp(text_color(), h.max(t));
             ui.painter().fill(c, 14., Color::white(0.13 * t + 0.07 * h * (1. - t)));
             ui.painter().icon(vec2(c.center().x, c.top() + 17.), 18., i, color);
             center(ui, sub(c, 0., 27., cell, 16.), tr(label), 12., Weight::Medium, color);
@@ -452,7 +452,7 @@ impl Desk {
         if ch > 0.01 {
             p.fill(close_rect, 8., Color::white(0.12 * ch));
         }
-        p.icon(close_rect.center(), 13., Icon::Close, muted_color().lerp(WHITE, ch));
+        p.icon(close_rect.center(), 13., Icon::Close, muted_color().lerp(text_color(), ch));
         drop(p);
         text(
             ui,
@@ -855,6 +855,8 @@ impl Desk {
             ui.painter().stroke(c, radius, 1.5, accent_color().fade(0.85));
         } else if dragging_songs {
             ui.painter().fill(c, radius, accent_color().fade(0.08).lerp(Color::white(0.14), t));
+        } else if css::kde() {
+            tool_button(&mut ui.painter(), c, h, t, 0.)
         } else {
             ui.painter().fill(c, radius, Color::white(0.14 * t + 0.07 * h * (1. - t)));
         }
@@ -989,7 +991,7 @@ impl Desk {
         let (r, h) = hit(ui, "Home", home, tr("Home"));
         let t = ui.ctx.animate_bool(r.id.with("on"), home_on, Tuning::SNAP);
         ui.painter().fill(home, 12., Color::white(0.14 * t + 0.07 * h * (1. - t)));
-        ui.painter().icon(home.center(), 19., Icon::Home, muted_color().lerp(WHITE, h.max(t)));
+        ui.painter().icon(home.center(), 19., Icon::Home, muted_color().lerp(text_color(), h.max(t)));
         if r.hovered {
             beside(ui, r.id, home, tr("Home"))
         }
@@ -1013,7 +1015,7 @@ impl Desk {
             more.center(),
             19.,
             Icon::Ellipsis,
-            muted_color().lerp(WHITE, mh.max(mt)),
+            muted_color().lerp(text_color(), mh.max(mt)),
         );
         if mr.hovered && !menu_open {
             beside(ui, mr.id, more, tr("More"))
@@ -1680,7 +1682,7 @@ impl Desk {
             let (_, h) = hit(ui, ("folder", i), a, path);
             ui.painter().fill(a, 10., Color::white(0.05 * h));
             ui.painter().icon(vec2(a.left() + 14., a.center().y), 17., Icon::Folder, muted_color());
-            text(ui, sub(a, 34., 0., a.width() - 76., 36.), path, 14., Weight::Regular, muted_color().lerp(WHITE, h));
+            text(ui, sub(a, 34., 0., a.width() - 76., 36.), path, 14., Weight::Regular, muted_color().lerp(text_color(), h));
             if !self.v.scanning && icon(ui, ("remove", i), sub(a, a.width() - 34., 1., 34., 34.), Icon::Close, tr("Remove folder"), false) {
                 self.forget_folder(path)
             }
@@ -1756,7 +1758,9 @@ impl Desk {
     /// A line with a control of width `size` at its end. A label without enough room wraps.
     pub fn setting_with(&self, ui: &mut Ui, label: &str, size: f32) -> Rect {
         let w = ui.available_width();
-        let l = ui.layout_text(label, &TextStyle::new(15.).weight(Weight::Medium).wrap(w - size - 35.));
+        let weight = if css::kde() { Weight::Regular } else { Weight::Medium };
+        let l = ui.layout_text(label, &TextStyle::new(15.).weight(weight).wrap(w - size - 35.));
+        let top = ui.max_rect.top();
         let a = row(ui, (l.size.y + 24.).max(48.).round());
         let mut p = ui.painter();
         let theme = css::active();
@@ -1764,8 +1768,15 @@ impl Desk {
         let border = theme.surface_border.unwrap_or_else(|| Color::white(0.07));
         let fg = theme.text.unwrap_or(WHITE);
         let radius = theme.card_radius.unwrap_or(12.);
-        p.fill(a, radius, bg.fade(theme.surface_opacity.unwrap_or(1.0)));
-        p.stroke(a, radius, 1., border);
+        if css::kde() {
+            // Rows of a card in KDE have no frames of their own, only a line in between.
+            if a.top() - top > 4. {
+                p.fill(rect(a.left(), a.top() - 5., a.width(), 1.), 0., Color::white(0.09));
+            }
+        } else {
+            p.fill(a, radius, bg.fade(theme.surface_opacity.unwrap_or(1.0)));
+            p.stroke(a, radius, 1., border);
+        }
         p.text(vec2(a.left() + 15., (a.center().y - l.size.y * 0.5).round()), &l, fg);
         self.v.settings_find.mark(ui, a, label);
         sub(a, w - size - 14., (a.height() * 0.5 - 17.).round(), size, 34.)
@@ -1776,7 +1787,7 @@ impl Desk {
     /// For labels that are not unique.
     pub fn keyed_switch(&self, ui: &mut Ui, key: &str, label: &str, mut value: bool) -> bool {
         let a = self.setting_with(ui, label, 52.);
-        let r = ui.in_rect(key, sub(a, 0., 3., 52., 32.), |ui| ui.add(Toggle::new(&mut value).scale(0.86).tint(accent_color())));
+        let r = ui.in_rect(key, sub(a, if css::kde() { 52. - 42. * 0.86 } else { 0. }, 3., 52., 32.), |ui| ui.add(Toggle::new(&mut value).scale(0.86).tint(accent_color())));
         ui.ctx.access_label(r.id, label);
         r.changed()
     }

@@ -509,7 +509,8 @@ impl MiniArtwork {
 }
 
 fn artwork_radius(a: Rect) -> f32 {
-    (a.width().min(a.height()) * 0.18).min(MINI_CORNER).max(0.)
+    let corner = if css::kde() { rust_glass::Breeze::RADIUS } else { MINI_CORNER };
+    (a.width().min(a.height()) * 0.18).min(corner).max(0.)
 }
 
 fn artwork_bounds(l: Layout) -> Rect {
@@ -672,13 +673,16 @@ pub fn draw(
             artwork(ui,art.expand(bleed));
             // Feather one continuous scrim so no two antialiased edges meet.
             let shade=sub(compact,-bleed,compact.height()-188.,compact.width()+2.*bleed,188.+bleed);
+            // Dark text of a light look needs something light behind it.
+            let shadow=if css::light(){css::active().panel.unwrap_or(css::ON_ART)}else{Color::BLACK};
             let previous_mask=ui.mask;
             ui.mask=ui.painter().add_mask(shade,0.,false,rust_glass::paint::Feather{top:72.,..Default::default()});
-            ui.painter().gradient(shade,0.,Color::black(0.48),Color::black(0.94),vec2(0.,1.));
+            ui.painter().gradient(shade,0.,shadow.fade(0.48),shadow.fade(0.94),vec2(0.,1.));
             ui.mask=previous_mask;
             let mut p=ui.painter();
-            p.fill(l.restore,Corner::Capsule,Color::black(0.52));
-            p.fill(l.lyrics,Corner::Capsule,Color::black(0.52));
+            let behind=if css::light(){shadow.fade(0.8)}else{shadow.fade(0.52)};
+            p.fill(l.restore,Corner::Capsule,behind);
+            p.fill(l.lyrics,Corner::Capsule,behind);
         } else {
             let previous_mask=ui.mask;
             ui.mask=ui.painter().add_mask(art,radius,false,rust_glass::paint::Feather::default());
@@ -689,7 +693,7 @@ pub fn draw(
         let meta_artist=if snapshot.loading {tr("Loading track…")} else {&snapshot.artist};
         text(ui,l.title,&snapshot.title,if cover{18.}else{14.},Weight::Bold,if cover{WHITE}else{text_color()});
         text(ui,l.artist,meta_artist,if cover{13.}else{11.},Weight::Regular,
-            if cover{Color::white(0.86)}else{muted_color()});
+            if cover&&!css::light(){css::ON_ART.fade(0.86)}else{muted_color()});
         label_node(ui,"mini-title-label",l.title,&snapshot.title);
         label_node(ui,"mini-artist-label",l.artist,meta_artist);
         if icon(ui,"mini-restore",l.restore,Icon::ArrowsOut,tr("Restore window"),false) {
@@ -827,6 +831,12 @@ impl Desk {
     }
 
     pub fn mini_ui(&mut self,ctx:&mut Context,glow:ImageId,lyrics_open:bool)->Option<MiniAction>{
+        // KDE may change its colors and icons while only this window is open.
+        if css::kde() {
+            self.theme_step(ctx);
+            self.look.apply(ctx);
+            css::apply_to_context(ctx,ACCENT);
+        }
         let song=self.audio.now_playing.clone();
         let has_track=song.is_some();
         let caps=self.mini_caps();

@@ -53,6 +53,7 @@ impl Theme {
             layout: about("layout").and_then(|l| match l.to_ascii_lowercase().as_str() {
                 "glass" => Some(Skin::Glass),
                 "spotify" => Some(Skin::Spotify),
+                "kde" => Some(Skin::Kde),
                 _ => None,
             }),
             font: value("--font"),
@@ -245,7 +246,31 @@ impl Library {
     }
 }
 
+/// The font of the desktop, and what KDE uses when none is chosen.
+fn system_font() -> String {
+    #[cfg(target_os = "linux")]
+    if let Some(font) = system_theme::kde().and_then(|k| k.font) {
+        return font;
+    }
+    "Noto Sans".into()
+}
+
 impl Desk {
+    /// Colors and icons of KDE, for the version of the interface that looks like it.
+    fn kde_step(&mut self, _ctx: &mut Context) {
+        #[cfg(target_os = "linux")]
+        {
+            let look = css::kde().then(system_theme::kde).flatten();
+            let icons = css::kde().then(|| look.as_ref().map_or("breeze-dark", |k| &k.icons).to_owned());
+            if self.v.kde_icons != icons {
+                _ctx.text.set_icons(icons.as_deref().map(linux::icons::source));
+                self.v.kde_icons = icons;
+            }
+            if css::kde() {
+                css::set_kde(look.map(|k| k.colors).unwrap_or_default());
+            }
+        }
+    }
     /// Follows the theme files and puts the chosen theme below everything else.
     pub fn theme_step(&mut self, ctx: &mut Context) {
         let watch = self.effective_theme().starts_with(OWN) || self.route == Route::Settings;
@@ -258,6 +283,7 @@ impl Desk {
         if watch {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
+        self.kde_step(ctx);
         css::change_base(self.theme_base());
         if css::glide(ctx.time, self.extra.reduce) {
             ctx.request_repaint()
@@ -268,11 +294,12 @@ impl Desk {
             self.look = Look::of(self.extra.skin.unwrap_or_default()).themed(&theme);
         }
         let own = self.themes.find(self.effective_theme());
-        let font = own.and_then(|t| t.font.as_deref());
+        let system = css::kde().then(system_font);
+        let font = own.and_then(|t| t.font.as_deref()).or(system.as_deref());
         let title = own.and_then(|t| t.title_font.as_deref()).or(font).unwrap_or(TITLE_FONT);
         let font = font.unwrap_or(FONT);
-        if ctx.text.sans != font || ctx.text.title != title {
-            (ctx.text.sans, ctx.text.title) = (font.to_owned(), title.to_owned());
+        if ctx.text.sans != font || ctx.text.title != title || ctx.text.regular != css::kde() {
+            (ctx.text.sans, ctx.text.title, ctx.text.regular) = (font.to_owned(), title.to_owned(), css::kde());
             // Forgets text laid out in the font before.
             ctx.text.add_font(Vec::new());
         }

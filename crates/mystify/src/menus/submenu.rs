@@ -169,7 +169,7 @@ impl Desk {
                         vec2(b.left() + 14., b.center().y),
                         16.,
                         Icon::ChevronLeft,
-                        MUTED.lerp(WHITE, h),
+                        muted_color().lerp(text_color(), h),
                     );
                     text(
                         ui,
@@ -177,7 +177,7 @@ impl Desk {
                         &tf("Back to playlists  ·  {name}", &[("name", &folder.name)]),
                         13.5,
                         Weight::Medium,
-                        MUTED.lerp(WHITE, h),
+                        muted_color().lerp(text_color(), h),
                     );
                     if r.clicked() {
                         return Some(SubAction::Pick(PickAction::Back));
@@ -288,10 +288,10 @@ impl Desk {
                             } else {
                                 Icon::Music
                             };
-                            let ic = if is_liked { PINK } else { MUTED.lerp(WHITE, h) };
+                            let ic = if is_liked { PINK } else { muted_color().lerp(text_color(), h) };
                             ui.painter()
                                 .icon(vec2(b.left() + 19., b.center().y), 17., icon, ic);
-                            let c = MUTED.lerp(WHITE, h);
+                            let c = muted_color().lerp(text_color(), h);
                             text(
                                 ui,
                                 sub(b, 40., 0., b.width() - 72., ROW_H),
@@ -331,7 +331,7 @@ fn submenu_row(ui: &mut Ui, label: &str, icon: Option<Icon>, danger: bool) -> Su
     let (r, h) = hit(ui, ("submenu-row", label), b, label);
     let down = press(ui, &r);
     let item = b.shrink(down * 1.5);
-    let color = if danger { PINK } else { MUTED.lerp(WHITE, h) };
+    let color = if danger { PINK } else { muted_color().lerp(text_color(), h) };
     let mut p = ui.painter();
     p.fill(item, 12., Color::white(0.105 * h));
     p.stroke(item, 12., 1., Color::white(0.075 * h));

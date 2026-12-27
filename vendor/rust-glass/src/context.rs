@@ -506,6 +506,8 @@ impl Context {
         self.paint.glass_tint = self.theme.glass_tint;
         self.paint.reduce_transparency = self.theme.reduce_transparency;
         self.paint.flat = self.theme.flat;
+        self.paint.breeze = self.theme.breeze;
+        self.paint.recolor.clone_from(&self.theme.recolor);
         self.paint.increase_contrast = self.theme.increase_contrast;
         self.text.begin_frame(ppp, time);
 

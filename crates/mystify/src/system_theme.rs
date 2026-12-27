@@ -1,7 +1,7 @@
 //! What the Linux desktop looks like, as KDE, GNOME and others tell apps through the XDG settings
 //! portal: whether it is light or dark, and its colors.
 
-use crate::{themes::Preset, tray};
+use crate::{css::{self, KdeColors}, themes::Preset, tray};
 use rust_glass::prelude::Color;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -21,6 +21,7 @@ const LIGHT: u8 = 1;
 const DARK: u8 = 2;
 static SCHEME: AtomicU8 = AtomicU8::new(UNKNOWN);
 static COLORS: RwLock<Option<Preset>> = RwLock::new(None);
+static KDE_LOOK: RwLock<Option<Kde>> = RwLock::new(None);
 static CHANGED: AtomicBool = AtomicBool::new(false);
 
 type Settings = HashMap<String, HashMap<String, OwnedValue>>;
@@ -51,6 +52,29 @@ pub fn colors() -> Option<Preset> {
     *COLORS.read().unwrap_or_else(|e| e.into_inner())
 }
 
+/// What an app needs to look like one of KDE.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kde {
+    pub colors: KdeColors,
+    /// Family of the interface font, where one was chosen.
+    pub font: Option<String>,
+    /// Name of the icon theme.
+    pub icons: String,
+}
+
+/// Takes these colors for those of the desktop.
+#[cfg(all(test, feature = "lab"))]
+pub fn pretend(colors: KdeColors, icons: &str) {
+    start();
+    *KDE_LOOK.write().unwrap_or_else(|e| e.into_inner()) = Some(Kde { colors, font: None, icons: icons.into() });
+}
+
+/// The look of KDE. `None` on other desktops.
+pub fn kde() -> Option<Kde> {
+    start();
+    KDE_LOOK.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// Whether [`light`] or [`colors`] may have a new answer since the last call.
 pub fn changed() -> bool {
     CHANGED.swap(false, Ordering::Acquire)
@@ -71,11 +95,35 @@ fn watch(answered: &mpsc::Sender<()>) -> zbus::Result<()> {
         store(&settings);
     }
     let _ = answered.send(());
+    // An icon theme that changes alone is only told to the apps of KDE.
+    let icons = bus.clone();
+    let _ = std::thread::Builder::new().name("mystify-icons".into()).spawn(move || watch_icons(&icons));
     for change in changes {
         let Ok((group, ..)) = change.body().deserialize::<(String, String, OwnedValue)>() else { continue };
         // KDE names only a part of what is new, so this asks for all of it.
         if group == APPEARANCE || group.starts_with(KDE) {
             if let Ok(settings) = read() {
+                store(&settings);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Listens to what KDE tells its own apps when the icon theme changes.
+fn watch_icons(bus: &zbus::blocking::Connection) -> zbus::Result<()> {
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface("org.kde.KIconLoader")?
+        .member("iconChanged")?
+        .build();
+    let changes = zbus::blocking::MessageIterator::for_match_rule(rule, bus, None)?;
+    let portal = Proxy::new(bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings")?;
+    for _ in changes {
+        // The portal hears of it at the same time, and may take a moment to read it.
+        for wait in [100, 900] {
+            std::thread::sleep(Duration::from_millis(wait));
+            if let Ok(settings) = portal.call::<_, _, Settings>("ReadAll", &(vec![APPEARANCE.to_owned(), format!("{KDE}*")],)) {
                 store(&settings);
             }
         }
@@ -92,6 +140,11 @@ fn store(settings: &Settings) {
     let mut stored = COLORS.write().unwrap_or_else(|e| e.into_inner());
     new |= *stored != colors;
     *stored = colors;
+    drop(stored);
+    let look = kde_of(settings);
+    let mut stored = KDE_LOOK.write().unwrap_or_else(|e| e.into_inner());
+    new |= *stored != look;
+    *stored = look;
     drop(stored);
     if new {
         CHANGED.store(true, Ordering::Release);
@@ -127,6 +180,43 @@ fn accent(value: &Value) -> Option<Color> {
         }
         _ => None,
     }
+}
+
+/// The color scheme as it is, apart from text that could not be read on it.
+fn kde_of(settings: &Settings) -> Option<Kde> {
+    let text_of = |group: &str, key: &str| <&str>::try_from(settings.get(&format!("{KDE}{group}"))?.get(key)?).ok();
+    let color = |group: &str, key: &str| listed(text_of(group, key)?);
+    let window = color("Colors:Window", "BackgroundNormal")?;
+    // Text of the interface is light on dark or dark on light, so all surfaces have to be alike.
+    let dark = luminance(window) < MIDDLE;
+    let (usual, strong) = if dark { (KdeColors::BREEZE_DARK, Color::WHITE) } else { (KdeColors::BREEZE_LIGHT, Color::BLACK) };
+    // Pure white stands for text there, see `css::recolor`.
+    let surface = |c: Color| if c == Color::WHITE { usual.view } else { c };
+    let like = |group: &str, key: &str| color(group, key).filter(|c| (luminance(*c) < MIDDLE) == dark).map_or(surface(window), surface);
+    let view = like("Colors:View", "BackgroundNormal");
+    let button = like("Colors:Button", "BackgroundNormal");
+    // Schemes without a color for tool bars leave them in that of the window. The one for title bars,
+    // in `WM`, is older, and apps do not use it.
+    let header = like("Colors:Header", "BackgroundNormal");
+    let window = surface(window);
+    // Text lies on all four.
+    let clear = |c: Color, least: f32| [window, view, button, header].iter().all(|b| contrast(c, *b) >= least);
+    let text = until(color("Colors:View", "ForegroundNormal").unwrap_or(usual.text), strong, |c| clear(c, 7.));
+    let muted = until(color("Colors:View", "ForegroundInactive").unwrap_or(usual.muted), text, |c| clear(c, 4.5));
+    let selection = color("Colors:Selection", "BackgroundNormal").unwrap_or(usual.highlight);
+    let accent = [Some(selection), color("Colors:View", "ForegroundActive"), color("Colors:View", "DecorationHover")];
+    let accent = accent.into_iter().flatten().find(|c| clear(*c, 4.5)).unwrap_or(until(selection, strong, |c| clear(c, 4.5)));
+    // Bars and buttons show the selection color as it is, unless it is hardly more than a gray there.
+    let highlight = if clear(selection, 1.85) { selection } else { accent };
+    let selected = [color("Colors:Selection", "ForegroundNormal"), Some(css::ON_ART), Some(Color::BLACK)];
+    let selected = selected.into_iter().flatten().find(|c| contrast(*c, highlight) >= 3.).unwrap_or(Color::BLACK);
+    let selected = if selected == Color::WHITE { css::ON_ART } else { selected };
+    Some(Kde {
+        colors: KdeColors { header, window, view, button, text, muted, highlight, selected, accent },
+        // `Noto Sans,10,-1,5,…`
+        font: text_of("General", "font").and_then(|f| f.split(',').next()).map(|f| f.trim().to_owned()).filter(|f| !f.is_empty()),
+        icons: text_of("Icons", "Theme").filter(|n| !n.is_empty()).unwrap_or("breeze-dark").to_owned(),
+    })
 }
 
 fn theme_of(settings: &Settings) -> Option<Preset> {
@@ -222,6 +312,20 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "needs a session of KDE in which something changes the icon theme"]
+    fn hears_of_new_icons() {
+        let (begin, mut last) = (std::time::Instant::now(), None);
+        while begin.elapsed() < Duration::from_secs(14) {
+            let icons = kde().map(|k| k.icons);
+            if icons != last {
+                println!("icons at {:.1} s: {icons:?}, told the window: {}", begin.elapsed().as_secs_f32(), changed());
+                last = icons;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
     fn understands_what_portals_answer() {
         assert_eq!(scheme(&Value::U32(1)), Some(DARK));
         assert_eq!(scheme(&Value::U32(2)), Some(LIGHT));
@@ -249,6 +353,47 @@ mod tests {
             all.insert(APPEARANCE.into(), HashMap::from([("accent-color".into(), value(Value::from(accent)))]));
         }
         all
+    }
+
+    #[test]
+    fn the_kde_look_keeps_the_scheme_and_can_be_read() {
+        let scheme = |window: &'static str, view: &'static str, button: &'static str, text: &'static str, gray: &'static str, active: &'static str, selection: &'static str| {
+            let mut s = settings(
+                &[
+                    ("Colors:Window", &[("BackgroundNormal", window)]),
+                    ("Colors:View", &[("BackgroundNormal", view), ("ForegroundNormal", text), ("ForegroundInactive", gray), ("ForegroundActive", active)]),
+                    ("Colors:Button", &[("BackgroundNormal", button)]),
+                    ("Colors:Selection", &[("BackgroundNormal", selection), ("ForegroundNormal", text)]),
+                    ("WM", &[("activeBackground", "51,51,51")]),
+                    ("General", &[("font", "Inter,10,-1,5,400,0,0,0,0,0")]),
+                ],
+                None,
+            );
+            let k = kde_of(&s).unwrap();
+            let c = k.colors;
+            for on in [c.window, c.view, c.button] {
+                assert!(contrast(c.text, on) >= 7. && contrast(c.muted, on) >= 4.5 && contrast(c.accent, on) >= 4.5, "{c:?}");
+            }
+            assert_eq!((k.font.as_deref(), k.icons.as_str()), (Some("Inter"), "breeze-dark"));
+            assert_eq!(c.header, c.window, "without a tool bar color");
+            assert!(contrast(c.selected, c.highlight) >= 3., "{c:?}");
+            s.clear();
+            assert_eq!(kde_of(&s), None);
+            c
+        };
+        let breeze = scheme("32,35,38", "20,22,24", "41,44,48", "252,252,252", "161,169,177", "61,174,233", "61,174,233");
+        assert_eq!((breeze.window.to_hex(), breeze.view.to_hex(), breeze.accent.to_hex()), (0x202326, 0x141618, 0x3daee9));
+        assert_eq!(breeze.highlight, breeze.accent);
+        // Its selection is a bit too dark for text, but fine for a bar.
+        let blue = scheme("38,53,77", "27,36,53", "27,36,53", "234,234,234", "150,150,150", "61,174,233", "25,140,245");
+        assert_eq!((blue.header.to_hex(), blue.view.to_hex(), blue.highlight.to_hex()), (0x26354d, 0x1b2435, 0x198cf5));
+        // A selection that is hardly more than a gray, so another color of the scheme stands in.
+        let gray = scheme("36,39,58", "36,39,58", "54,58,79", "202,211,245", "184,192,224", "125,196,228", "91,96,120");
+        assert_eq!((gray.highlight.to_hex(), gray.accent.to_hex()), (0x7dc4e4, 0x7dc4e4));
+        let light = scheme("239,240,241", "255,255,255", "252,252,252", "35,38,41", "112,125,138", "61,174,233", "61,174,233");
+        assert!(light.light() && !breeze.light() && !gray.light());
+        assert_eq!((light.window.to_hex(), light.button.to_hex(), light.text.to_hex()), (0xeff0f1, 0xfcfcfc, 0x232629));
+        assert_ne!(light.view, Color::WHITE, "would be drawn as text");
     }
 
     fn readable(p: &Preset, name: &str) {

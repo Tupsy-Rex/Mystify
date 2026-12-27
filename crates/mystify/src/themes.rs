@@ -98,7 +98,7 @@ impl Preset {
                 bg_glow: Some(Color::hex(self.accent).fade(0.2)),
                 ..shared
             },
-            Skin::Spotify => CustomTheme {
+            Skin::Spotify | Skin::Kde => CustomTheme {
                 bg_top: c(self.base),
                 bg_bottom: c(self.base),
                 button_bg: c(self.raised),
@@ -175,7 +175,7 @@ fn preview(ui: &mut Ui, a: Rect, theme: &CustomTheme) {
     let or = |c: Option<Color>, d: u32| c.unwrap_or(Color::hex(d));
     let glass = !css::spotify();
     let (panel, raised) = if glass { (Color::white(0.12), Color::white(0.24)) } else { (or(theme.panel, 0x121212), or(theme.raised, 0x2a2a2a)) };
-    let (accent, title) = (or(theme.accent, if glass { ACCENT.to_hex() } else { 0x1ed760 }), theme.text.unwrap_or(Color::WHITE));
+    let (accent, title) = (or(theme.accent, if glass { ACCENT.to_hex() } else { 0x1ed760 }), theme.text.unwrap_or(css::ON_ART));
     let line = theme.muted.unwrap_or(MUTED).fade(0.6);
     let mut p = ui.painter();
     let (top, bottom) = if glass { (or(theme.bg_top, 0x4b3d80), or(theme.bg_bottom, 0x15142b)) } else { (or(theme.bg_top, 0), or(theme.bg_bottom, 0)) };
@@ -202,8 +202,8 @@ fn cards(ui: &mut Ui, a: Rect, on: &str, own: &Library, expanded: bool) -> Optio
     let desktop = desktop();
     let on = if on == "custom" || (on == DESKTOP && desktop.is_some()) || own.find(on).is_some() { on } else { find(on).map_or("", |p| p.id) };
     let mut picked = None;
-    let skin = if css::spotify() { Skin::Spotify } else { Skin::Glass };
-    let all = std::iter::once(("", tr("Default"), CustomTheme::default()))
+    let skin = css::skin();
+    let all = std::iter::once(("", tr("Default"), css::usual(skin)))
         .chain(desktop.iter().map(|p| (p.id, tr(p.name), p.colors(skin))))
         .chain(own.list.iter().map(|t| (t.id.as_str(), t.name.as_str(), Base::File(t.colors).colors(skin))))
         .chain(PRESETS.iter().map(|p| (p.id, p.name, p.colors(skin))));
@@ -221,7 +221,7 @@ fn cards(ui: &mut Ui, a: Rect, on: &str, own: &Library, expanded: bool) -> Optio
         if t > 0.01 {
             let badge = rect(b.right() - 23., b.top() + 4., 19., 19.);
             ui.painter().fill(badge, Corner::Capsule, Color::black(0.75 * t));
-            ui.painter().icon(badge.center(), 15. * t, Icon::Check, accent_color().fade(t));
+            ui.painter().icon(badge.center(), 15. * t, Icon::Check, if css::light() { css::ON_ART } else { accent_color() }.fade(t));
         }
         if r.hovered && (w < 115. || short != name) {
             rust_glass::widgets::popup::tooltip(ui.ctx, r.id, b, name);

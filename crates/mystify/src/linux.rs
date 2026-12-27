@@ -8,6 +8,7 @@ use std::sync::{Mutex, OnceLock};
 
 mod awake;
 pub mod entries;
+pub mod icons;
 pub mod focus;
 mod notify;
 

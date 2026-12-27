@@ -133,6 +133,8 @@ struct Mystify {
     stored_graphics: Graphics,
     stored_reduce: bool,
     stored_skin: Option<Skin>,
+    /// Whether the window has the title bar of the desktop. `None` without a window.
+    window_framed: Option<bool>,
     stored_theme: css::Base,
     stored_window: Option<WindowBounds>,
     stored_startup_monitor: Option<String>,
@@ -639,6 +641,11 @@ impl Mystify {
     fn apply_skin(&self, ctx: &mut Context) {
         let skin = self.skin().unwrap_or_default();
         css::set_skin(skin);
+        #[cfg(target_os = "linux")]
+        if css::kde() {
+            css::set_kde(system_theme::kde().map(|k| k.colors).unwrap_or_default());
+            css::glide(ctx.time, true);
+        }
         if let Some(d) = &self.desk {
             css::set_base(d.theme_base());
         } else {
@@ -682,7 +689,7 @@ impl App for Mystify {
     fn zoom(&self) -> f32 {
         if self.mini.active() { return 1.; }
         // Spotify's 100 % is about a step smaller than the glass layout's usual size.
-        let usual = if self.skin() == Some(Skin::Spotify) { USUAL * 0.9 } else { USUAL };
+        let usual = if self.skin().is_some_and(Skin::flat) { USUAL * 0.9 } else { USUAL };
         usual
             * self.display.unwrap_or(1.)
             * self
@@ -691,7 +698,10 @@ impl App for Mystify {
                 .map_or(self.stored_zoom, |d| d.extra.percent()) as f32 / 100.
     }
     fn decorations(&self) -> bool {
-        !chrome::OWN_FRAME
+        !chrome::OWN_FRAME || self.framed()
+    }
+    fn framed(&self) -> bool {
+        chrome::set_framed(self.skin() == Some(Skin::Kde) && !self.mini.active())
     }
     fn corner_radius(&self) -> f32 {
         // DWM rounds the window on Windows.
@@ -748,6 +758,7 @@ impl App for Mystify {
     }
     fn host_window(&mut self, w: Arc<Window>) {
         chrome::native_frame(&w, true);
+        self.window_framed = Some(self.framed());
         tray::init(w.clone());
         tray::set_visible(true);
         let monitors = Self::sorted_monitors(&w);
@@ -962,6 +973,12 @@ impl App for Mystify {
                 chrome::controls(ctx, w)
             }
         }
+        let framed = self.framed();
+        if self.window_framed.replace(framed).is_some_and(|before| before != framed) {
+            if let Some(w) = &self.window {
+                w.set_decorations(framed)
+            }
+        }
         self.mini.finish_frame(ctx, drew_mini);
     }
     fn file_dropped(&mut self, ctx: &mut Context, p: &std::path::Path) {
@@ -1149,6 +1166,7 @@ fn run_app() -> Result<(), String> {
         stored_graphics,
         stored_reduce,
         stored_skin,
+        window_framed: None,
         stored_theme,
         stored_window,
         stored_startup_monitor,
