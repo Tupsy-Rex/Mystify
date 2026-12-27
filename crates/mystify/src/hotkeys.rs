@@ -4,7 +4,7 @@ use rust_glass::context::Waker;
 use std::sync::mpsc::Receiver;
 
 #[cfg(target_os = "linux")]
-mod portal;
+pub mod portal;
 #[cfg(target_os = "linux")]
 use portal as imp;
 

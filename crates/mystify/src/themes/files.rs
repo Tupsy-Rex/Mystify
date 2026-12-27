@@ -258,7 +258,8 @@ impl Desk {
         if watch {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
-        if css::change_base(self.theme_base()) {
+        css::change_base(self.theme_base());
+        if css::glide(ctx.time, self.extra.reduce) {
             ctx.request_repaint()
         }
         let theme = css::active();

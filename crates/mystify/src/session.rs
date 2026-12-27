@@ -458,6 +458,8 @@ impl Desk {
         let mut d = Self {
             #[cfg(windows)]
             startup: None,
+            #[cfg(target_os = "linux")]
+            linux: Default::default(),
             #[cfg(windows)]
             setup_child: None,
             dj: Default::default(),
@@ -1986,6 +1988,8 @@ impl Desk {
         if !cfg!(test) {
             self.jobs.dj_access();
             self.updater.check_quiet();
+            #[cfg(target_os = "linux")]
+            self.linux_tidy();
         }
         if !self.v.history_loading && self.v.history_at == 0. {
             self.v.history_loading = true;

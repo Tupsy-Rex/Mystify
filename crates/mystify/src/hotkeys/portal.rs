@@ -160,7 +160,7 @@ fn listen(shared: &Mutex<Shared>, set: &dyn Fn(State), press: &dyn Fn(Hotkey)) -
 }
 
 /// Portals answer with a signal of their own, which may come before the call returns.
-fn request(
+pub fn request(
     bus: &Connection,
     token: &str,
     call: impl FnOnce() -> zbus::Result<OwnedObjectPath>,

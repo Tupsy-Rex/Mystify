@@ -27,6 +27,8 @@ mod i18n;
 mod instance;
 #[cfg(feature = "lab")]
 mod lab;
+#[cfg(target_os = "linux")]
+mod linux;
 mod media;
 mod mini;
 mod mixer;
@@ -236,6 +238,11 @@ impl Mystify {
         } else if show {
             ctx.show_window();
             tray::set_visible(true);
+            // A covered window gets no frame that could do this.
+            #[cfg(target_os = "linux")]
+            if let Some(w) = self.window.as_deref() {
+                linux::focus::claim(w);
+            }
             if let Some(d) = self.desk.as_mut() {
                 d.v.transition = Transition::Reveal;
                 d.v.transition_at = -1.;
@@ -726,6 +733,8 @@ impl App for Mystify {
             d.sleep_poll(None);
             d.sync_tray();
             d.extensions_step(None);
+            #[cfg(target_os = "linux")]
+            d.linux_step(None, self.window.as_deref());
         }
     }
     fn frame_limit(&self) -> Option<Duration> {
@@ -773,7 +782,9 @@ impl App for Mystify {
         if let Some(d) = self.desk.as_mut() {
             d.local = d.player.snapshot();
             d.mix_tick();
-            d.extensions_step(Some(ctx))
+            d.extensions_step(Some(ctx));
+            #[cfg(target_os = "linux")]
+            d.linux_step(Some(ctx), self.window.as_deref());
         }
     }
     fn closed(&mut self) {
@@ -828,8 +839,13 @@ impl App for Mystify {
         self.css
             .set_enabled(self.desk.as_ref().is_some_and(|d| d.extra.custom_css));
         self.css.poll();
+        if css::glide(ctx.time, ctx.theme.reduce_motion || self.desk.as_ref().is_some_and(|d| d.extra.reduce)) {
+            ctx.request_repaint()
+        }
         css::apply_to_context(ctx, ACCENT);
         if let Some(w) = self.window.as_deref() {
+            #[cfg(target_os = "linux")]
+            linux::focus::claim(w);
             self.mini.observe(w);
         }
         self.observe_window();
@@ -897,6 +913,8 @@ impl App for Mystify {
                 }
             }
             d.windows(self.window.as_deref(), ctx.time);
+            #[cfg(target_os = "linux")]
+            d.linux_step(Some(ctx), self.window.as_deref());
             d.copy_debug_info(ctx, self.window.as_deref(), info);
             if d.v.logout {
                 if std::fs::write(signed_out(), b"").is_ok() && login::logout().is_ok() {
@@ -1013,12 +1031,20 @@ fn run_app() -> Result<(), String> {
     );
     #[cfg(windows)]
     let background = startup != autostart::Mode::Off;
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    let startup = linux::LoginStart::of_this_one();
+    #[cfg(target_os = "linux")]
+    let background = startup != linux::LoginStart::Off;
+    #[cfg(not(any(windows, target_os = "linux")))]
     let background = false;
     let instance = match instance::acquire(handoff, background) {
         instance::Start::First(guard) => guard,
         instance::Start::Existing => return Ok(()),
     };
+    #[cfg(target_os = "linux")]
+    if let Some(link) = linux::started_with() {
+        linux::keep_link(link);
+    }
     // Setup can be cancelled. Move the profile only when the player owns the lock.
     user_data::adopt_old_folder();
     let stored = std::fs::read(user_data::data_dir().join("interface.json"))
@@ -1133,6 +1159,8 @@ fn run_app() -> Result<(), String> {
         Options {
             #[cfg(windows)]
             visible: !app.start_minimized,
+            #[cfg(target_os = "linux")]
+            visible: startup != linux::LoginStart::Tray,
             title: i18n::NAME.into(),
             app_id: i18n::ID.into(),
             icon: Some(chrome::app_icon()),
@@ -1192,6 +1220,8 @@ fn main() {
 struct Desk {
     #[cfg(windows)]
     startup: Option<(Instant, autostart::Mode)>,
+    #[cfg(target_os = "linux")]
+    linux: linux::Linux,
     #[cfg(windows)]
     setup_child: Option<std::process::Child>,
     dj: dj::PanelState,

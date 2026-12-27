@@ -1104,7 +1104,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.app.host_window(l.window.clone());
                 self.live = Some(l);
                 self.app.setup(&mut self.ctx);
-                self.frame();
+                if !self.options.visible && hides_by_closing(el) {
+                    // Wayland shows a window with its first frame.
+                    self.hide(el);
+                } else {
+                    self.frame();
+                }
                 if let Some(l) = &self.live
                     && self.options.visible
                 {

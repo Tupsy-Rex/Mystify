@@ -2016,6 +2016,8 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "uuid",
+ "wayland-client",
+ "wayland-protocols",
  "windows",
  "windows-registry",
  "winresource",

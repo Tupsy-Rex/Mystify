@@ -12,7 +12,14 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+#[cfg(not(target_os = "linux"))]
 const RELEASES_API: &str = "https://api.github.com/repos/Angelydapeely56/Mystify/releases/latest";
+/// Penguify by the number of its repository, which stays when that gets another name.
+#[cfg(target_os = "linux")]
+const RELEASES_API: &str = "https://api.github.com/repositories/1512759035/releases/latest";
+/// Counts the Linux releases of one version: the 2 of `v0.8.3-linux.2`.
+#[cfg(target_os = "linux")]
+const LINUX_RELEASE: &str = include_str!("../../../packaging/linux-release");
 const MAX_UPDATE_BYTES: u64 = 400 * 1024 * 1024;
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -25,6 +32,9 @@ struct AssetJson {
 #[derive(Clone, Debug, serde::Deserialize)]
 struct ReleaseJson {
     tag_name: String,
+    #[cfg(target_os = "linux")]
+    #[serde(default)]
+    html_url: String,
     #[serde(default)]
     assets: Vec<AssetJson>,
 }
@@ -53,6 +63,33 @@ pub(super) fn version_newer(latest: &str, current: &str) -> bool {
     parse_version(latest) > parse_version(current)
 }
 
+/// Whether a release is newer than this program.
+#[cfg(not(target_os = "linux"))]
+fn release_newer(tag: &str) -> bool {
+    version_newer(tag, CURRENT_VERSION)
+}
+
+#[cfg(target_os = "linux")]
+fn release_newer(tag: &str) -> bool {
+    linux_version(tag) > linux_version(&format!("{CURRENT_VERSION}-linux.{}", LINUX_RELEASE.trim()))
+}
+
+#[cfg(target_os = "linux")]
+fn linux_version(tag: &str) -> ((u32, u32, u32), u32) {
+    let release = tag.trim().split_once("-linux.").and_then(|(_, n)| n.parse().ok()).unwrap_or(0);
+    (parse_version(tag), release)
+}
+
+/// A Flatpak or a package gets its new version from where it came from.
+#[cfg(target_os = "linux")]
+fn updates_itself() -> bool {
+    linux::entries::can_add()
+}
+#[cfg(not(target_os = "linux"))]
+fn updates_itself() -> bool {
+    true
+}
+
 fn checksum_from_sums(text: &str, asset: &str) -> Option<String> {
     for line in text.lines() {
         let mut fields = line.split_whitespace();
@@ -73,7 +110,7 @@ fn asset_name(version: &str) -> String {
 
 /// `APPIMAGE` is inherited, so it can belong to the program that started us.
 #[cfg(target_os = "linux")]
-fn own_appimage() -> Option<PathBuf> {
+pub fn own_appimage() -> Option<PathBuf> {
     let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     appimage_of(&std::env::current_exe().ok()?, var("APPIMAGE")?, &var("APPDIR")?)
 }
@@ -86,7 +123,11 @@ fn appimage_of(exe: &Path, appimage: PathBuf, appdir: &Path) -> Option<PathBuf> 
 
 #[cfg(target_os = "linux")]
 fn asset_name(version: &str) -> String {
-    if own_appimage().is_some() {
+    // The files are named after the version alone.
+    let version = version.split("-linux.").next().unwrap_or(version);
+    if linux::sandboxed() {
+        format!("Penguify-{version}-x86_64.flatpak")
+    } else if own_appimage().is_some() {
         format!("Penguify-{version}-x86_64.AppImage")
     } else {
         format!("Penguify-{version}-linux-x86_64")
@@ -124,7 +165,7 @@ fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
         .map_err(|e| format!("update check: {e}"))?
         .json()
         .map_err(|e| format!("update check: {e}"))?;
-    if !version_newer(&release.tag_name, CURRENT_VERSION) {
+    if !release_newer(&release.tag_name) {
         return Ok(None);
     }
     let version = release.tag_name.trim().trim_start_matches(['v', 'V']).to_string();
@@ -136,6 +177,11 @@ fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
         .ok_or_else(|| format!("release {} has no asset {wanted}", release.tag_name))?;
     if asset.size == 0 || asset.size > MAX_UPDATE_BYTES {
         return Err(tr("release asset has an invalid size").into());
+    }
+    #[cfg(target_os = "linux")]
+    if !updates_itself() {
+        // Only the page of the release gets opened, so there is nothing to check.
+        return Ok(Some(UpdateRelease { version, asset: wanted, url: release.html_url, size: asset.size, sha256: String::new() }));
     }
     let sums_asset = release
         .assets
@@ -1113,6 +1159,8 @@ impl Updater {
                     tr("Update & Restart")
                 } else if failed {
                     tr("Try Again")
+                } else if !updates_itself() {
+                    tr("Open download page")
                 } else {
                     tr("Update Now")
                 };
@@ -1152,7 +1200,12 @@ impl Updater {
                     }
                 }
             } else if let Some(release) = self.offer.clone() {
-                self.start_download(release);
+                if updates_itself() {
+                    self.start_download(release);
+                } else {
+                    ctx.host_commands.push(rust_glass::context::HostCommand::OpenUrl(release.url));
+                    self.dismiss(now);
+                }
             }
             ctx.request_repaint();
         }
@@ -1640,7 +1693,7 @@ mod tests {
     fn check_public_release() {
         let latest = fetch_latest().expect("query Mystify releases");
         if let Some(release) = latest {
-            assert!(version_newer(&release.version, CURRENT_VERSION));
+            assert!(release_newer(&release.version));
             assert_eq!(release.asset, asset_name(&release.version));
         }
     }
@@ -1706,6 +1759,71 @@ mod tests {
         assert!(!version_newer("v0.2.0", "0.2.0"));
         assert!(!version_newer("0.1.9", "0.2.0"));
         assert_eq!(parse_version("v1.2.3-beta"), (1, 2, 3));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_releases_of_one_version_are_counted() {
+        let own: u32 = LINUX_RELEASE.trim().parse().expect("a number");
+        let tag = |n| format!("v{CURRENT_VERSION}-linux.{n}");
+        assert!(!release_newer(&tag(own)), "the one that runs");
+        assert!(!release_newer(&tag(own - 1)));
+        assert!(!release_newer(&format!("v{CURRENT_VERSION}")), "without a count");
+        assert!(release_newer(&tag(own + 1)));
+        assert!(release_newer("v99.0.0-linux.1"), "a new version starts from one");
+        assert!(!release_newer("v0.0.1-linux.99"));
+        assert_eq!(asset_name("9.1.0-linux.3"), asset_name("9.1.0"));
+    }
+
+    /// Downloads from a server on this computer, and puts the file in the place of the old one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_update_takes_the_place_of_the_old_program() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("penguify-update-{}", unique_suffix()));
+        fs::create_dir_all(&dir).unwrap();
+        let (app, mark) = (dir.join("Penguify.AppImage"), dir.join("started"));
+        let new = format!("#!/bin/sh\necho \"$1\" > '{}'\n", mark.display());
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/new", server.local_addr().unwrap());
+        let body = new.clone();
+        let serving = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut to, _) = server.accept().unwrap();
+                let _ = to.read(&mut [0; 2048]);
+                write!(to, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let digest = ring::digest::digest(&ring::digest::SHA256, new.as_bytes());
+        let sha256: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        let release = |sha256: &str| UpdateRelease {
+            version: "9.0.0-linux.1".into(), asset: "new".into(), url: url.clone(), size: new.len() as u64, sha256: sha256.into(),
+        };
+        let progress = DownloadProgress { bytes: AtomicU64::new(0), paused: AtomicBool::new(false), cancel: AtomicBool::new(false) };
+        let part = dir.join("new.part");
+        assert!(download_to_part(&release(&"0".repeat(64)), &part, &progress).is_err(), "another file than announced");
+        assert!(!part.exists());
+        download_to_part(&release(&sha256), &part, &progress).unwrap();
+        serving.join().unwrap();
+
+        fs::write(&app, "old").unwrap();
+        let stage = dir.join(".Penguify.AppImage.update");
+        fs::rename(&part, &stage).unwrap();
+        fs::set_permissions(&stage, fs::Permissions::from_mode(0o755)).unwrap();
+        let install = StagedInstall::ReplaceExe { stage: stage.clone(), target: app.clone(), spawn: app.clone(), user_desktop: false };
+        StagedUpdate { install, cleanup: true }.install().unwrap();
+        for _ in 0..100 {
+            if fs::read_to_string(&mark).is_ok_and(|t| !t.is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert_eq!(fs::read_to_string(&mark).unwrap().trim(), "--replace-instance", "the new one runs");
+        assert_eq!(fs::read_to_string(&app).unwrap(), new);
+        assert!(!stage.exists());
+        prune_backups(&app);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "only the program and its mark are left");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

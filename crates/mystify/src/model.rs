@@ -745,6 +745,9 @@ pub struct Extras {
     /// Shortcuts that work in other windows too.
     #[serde(default)]
     pub hotkeys: bool,
+    #[cfg(target_os = "linux")]
+    #[serde(default)]
+    pub linux: linux::Preferences,
     pub no_connect: bool,
     /// Spotify is not told what is played here.
     pub no_history: bool,

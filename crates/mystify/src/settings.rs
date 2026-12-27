@@ -236,6 +236,8 @@ impl Desk {
         let show = |target: SettingsTab| tab == SettingsTab::All || tab == target;
         if show(SettingsTab::General) {
             self.general_settings(ui);
+            #[cfg(target_os = "linux")]
+            self.linux_settings(ui);
             self.connect_settings(ui);
             self.listening_settings(ui);
             self.home_settings(ui);

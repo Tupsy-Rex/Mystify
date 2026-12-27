@@ -35,6 +35,12 @@ pub fn show() {
     imp::push(Command::Show)
 }
 
+/// Plays the next song, for the button of a notification.
+#[cfg(target_os = "linux")]
+pub fn skip() {
+    imp::push(Command::Next)
+}
+
 pub fn next() -> Option<Command> {
     imp::next()
 }
@@ -246,6 +252,19 @@ mod imp {
             }
             stays
         }
+        /// Like `raise`, with a Spotify link to open and the token that lets the window come to
+        /// the front. Either may be empty.
+        fn open(&self, link: String, token: String) -> bool {
+            crate::linux::focus::keep(token);
+            if let Some(link) = crate::linux::clean_link(&link) {
+                crate::linux::keep_link(link);
+            }
+            self.raise()
+        }
+        /// KDE sends this right before a click on the icon.
+        fn provide_xdg_activation_token(&self, token: String) {
+            crate::linux::focus::keep(token);
+        }
     }
 
     fn toggle_visibility() {
@@ -408,13 +427,17 @@ mod imp {
 
     /// Shows the window of the player that is already running.
     pub fn raise_running() -> bool {
-        let raise = |conn: &zbus::blocking::Connection, name| {
-            conn.call_method(Some(name), ITEM_PATH, Some(ITEM), "Raise", &())
-                .is_ok_and(|reply| reply.body().deserialize().unwrap_or(false))
+        let open = |conn: &zbus::blocking::Connection| {
+            let what = (crate::linux::started_with().unwrap_or_default(), crate::linux::focus::own_token());
+            conn.call_method(Some(BUS_NAME), ITEM_PATH, Some(ITEM), "Open", &what)
         };
+        let raise = |conn: &zbus::blocking::Connection| {
+            conn.call_method(Some(ORIGINAL_BUS_NAME), ITEM_PATH, Some(ITEM), "Raise", &())
+        };
+        let done = |reply: zbus::Result<zbus::Message>| reply.is_ok_and(|r| r.body().deserialize().unwrap_or(false));
         zbus::blocking::connection::Builder::session()
             .and_then(|b| b.method_timeout(Duration::from_secs(1)).build())
-            .is_ok_and(|conn| raise(&conn, BUS_NAME) || raise(&conn, ORIGINAL_BUS_NAME))
+            .is_ok_and(|conn| done(open(&conn)) || done(raise(&conn)))
     }
 
     pub fn init(_window: std::sync::Arc<rust_glass::winit::window::Window>) {

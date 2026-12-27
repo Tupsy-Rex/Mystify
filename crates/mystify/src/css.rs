@@ -244,11 +244,10 @@ pub fn set_base(base: Base) {
     }
 }
 /// Like [`set_base`], but the colors take a moment to change. [`glide`] has to run in every frame.
-/// Returns whether they are others now.
-pub fn change_base(base: Base) -> bool {
+pub fn change_base(base: Base) {
     let old = BASE.get();
     if old == base {
-        return false;
+        return;
     }
     let shown = active();
     set_base(base);
@@ -258,7 +257,6 @@ pub fn change_base(base: Base) -> bool {
         GLIDE.set(Some((shown, None)));
         ACTIVE_THEME.with(|cell| *cell.borrow_mut() = shown);
     }
-    true
 }
 /// Moves the colors on to those of a new theme. Returns whether there is more to come.
 pub fn glide(now: f64, at_once: bool) -> bool {

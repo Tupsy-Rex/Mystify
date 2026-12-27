@@ -40,7 +40,7 @@ install -Dm644 "$root/crates/mystify-core/src/playplay/data/NOTICE.md" "$files/s
 install -Dm644 "$root/crates/mystify-core/src/readings/data/NOTICE.md" "$files/share/licenses/$id/NOTICE-readings.md"
 install -Dm644 "$root/crates/mystify-core/src/cast/NOTICE.md" "$files/share/licenses/$id/NOTICE-cast.md"
 
-# Names on the bus: the password manager, media keys, and the tray icon.
+# Names on the bus: the password manager, notifications, media keys, and the tray icon.
 flatpak build-finish "$app" \
   --command=penguify \
   --share=network --share=ipc \
@@ -48,6 +48,7 @@ flatpak build-finish "$app" \
   --device=dri \
   --filesystem=xdg-music:ro \
   --talk-name=org.freedesktop.secrets \
+  --talk-name=org.freedesktop.Notifications \
   --own-name=org.mpris.MediaPlayer2.penguify \
   --talk-name=org.kde.StatusNotifierWatcher \
   --own-name=org.kde.StatusNotifierItem.penguify
