@@ -63,14 +63,7 @@ impl Desk {
             go_back |= self.carry_out(ui.ctx, &item.file, &item.meta.name, act);
         }
         if let Some((art, source)) = enlarge {
-            self.v.enlarged_art = Some(ArtworkPreview {
-                art,
-                source,
-                round: false,
-                gallery: true,
-                opened: ui.ctx.time,
-                closing: None,
-            });
+            self.v.enlarged_art = Some(ArtworkPreview::new(art, source, false, true, ui.ctx.time));
         }
         if go_back {
             self.v.next_transition = Some(Transition::SlideX(-1.0));

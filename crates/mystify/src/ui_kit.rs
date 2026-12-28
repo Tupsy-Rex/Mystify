@@ -1672,27 +1672,36 @@ impl Desk {
     }
 
     pub fn preview_picture(&mut self, ui: &mut Ui, view: &ArtworkPreview, dest: Rect, t: f32) -> Rect {
-        // Request one size for the whole animation, even while the frame grows.
-        let loaded = self.art.picture(ui.ctx, &self.jobs, &view.art, dest.width(), self.extra.artwork);
+        // Request one crisp size for the whole lightbox so zooming never swaps textures mid-drag.
+        let request_side = dest.width().max(dest.height()).max(640.);
+        let loaded = self.art.picture(ui.ctx, &self.jobs, &view.art, request_side, self.extra.artwork);
         let aspect = loaded.map_or(1., |(_, _, ratio)| ratio.max(0.01));
         let fit = |area: Rect| Rect::from_center_size(area.center(),
             vec2(area.width().min(area.height() * aspect), area.height().min(area.width() / aspect)));
         let start = if view.gallery { fit(view.source) } else { view.source };
-        let frame = start.lerp(&fit(dest), t);
+        let base_frame = start.lerp(&fit(dest), t);
+        let tilt = if ui.ctx.theme.reduce_motion { Vec2::ZERO } else { view.tilt * t };
+        let lift = if view.dragging && !ui.ctx.theme.reduce_motion { 1.012 } else { 1.0 };
+        let frame = base_frame.scale_from_center(lift, lift).translate(tilt);
         let radius = if view.round { start.width() * 0.5 } else { cover_radius(start.width()) };
         let corner = radius + (14. - radius) * t;
         let mut p = ui.painter();
-        p.shadow(frame, corner, 26., Color::black(0.52 * t));
+        let shadow_shift = vec2(-tilt.x * 0.35, -tilt.y * 0.35);
+        p.shadow(frame.translate(shadow_shift), corner, 28., Color::black(0.56 * t));
         if let Some((id, _, _)) = loaded {
-            let ratio = frame.width() / frame.height();
-            let w = (ratio / aspect).min(1.);
-            let h = (aspect / ratio).min(1.);
-            p.image(frame, corner, id, rect((1. - w) * 0.5, (1. - h) * 0.5, w, h), WHITE);
+            let zoom = 1.0 + (view.zoom - 1.0) * t;
+            let uv = pages::artwork_uv(frame, aspect, zoom, view.pan * t);
+            p.image(frame, corner, id, uv, WHITE);
+            if tilt.length() > 0.4 {
+                let strength = (tilt.length() / 18.).clamp(0., 1.) * 0.14 * t;
+                let dir = vec2(tilt.x, tilt.y).normalized();
+                p.gradient(frame, corner, Color::white(strength), Color::white(0.), dir);
+            }
         } else {
             p.fill(frame, corner, Color::hex(0x28272f));
             p.icon(frame.center(), 36., Icon::Photo, MUTED);
         }
-        p.stroke(frame, corner, 1., Color::white(0.15 * t));
+        p.stroke(frame, corner, 1., Color::white(0.16 * t));
         frame
     }
 

@@ -6,7 +6,7 @@ use rust_glass::{
 };
 use mystify_core::readings::{self, LineReading};
 use std::rc::Rc;
-use sung::{attached_supporting_words, focused_row, look_of, looks, next_supporting_transition, rest, rows, Row};
+use sung::{attached_supporting_words, focused_row, is_row_active, look_of, looks, next_lyric_transition, next_supporting_transition, rest, rows, Row};
 
 /// Scale multiplier for the Lyrics → Text size setting (Small / Normal / Large).
 pub fn lyric_scale(size: usize) -> f32 {
@@ -574,7 +574,7 @@ impl Desk {
             let follow = synced && ui.ctx.time >= resume && (last != Some(n) || resume > 0.);
             let mode = if self.extra.reduce { LyricMode::Line } else { self.extra.lyric_mode };
             let tint = song.color.map(Color::hex).unwrap_or(accent_color()).lerp(WHITE, 0.80);
-            let mut next = laid.0.get(active.map_or(0, |n| n + 1)).map(|r| r.from.saturating_sub(now).max(1));
+            let mut next = next_lyric_transition(&laid.0, l, now);
             let mut wake = |ms: u64| next = Some(next.map_or(ms, |n| n.min(ms)));
             if let Some(ms) = next_supporting_transition(l, now) {
                 wake(ms);
@@ -585,7 +585,7 @@ impl Desk {
                 ui.space(lead);
                 for (n, (line, full)) in laid.0.iter().zip(laid.1.iter()).enumerate() {
                     let standalone_bg = line.line.is_some_and(|i| l.lines[i].is_background);
-                    let on = active == Some(n) || (synced && standalone_bg && now >= line.from && now < line.until);
+                    let on = synced && is_row_active(&laid.0, l, n, active, now);
                     let lit = ui.ctx.animate_bool(id.with(("focus", n)), on, Tuning::new(0.42, 0.86)).clamp(0., 1.);
                     let r = row(ui, if line.line.is_some() { *full } else { full * lit });
                     if !ui.clip.intersects(&r) {
@@ -647,7 +647,8 @@ impl Desk {
                     let at = vec2(left(&main), r.center().y - total_h * 0.5);
                     let grow_factor = if standalone_bg { 0.04 } else if flat { 0.07 } else if big { 0.12 } else { 0.065 };
                     let scale = 1. + if self.extra.reduce { 0. } else { lit * grow_factor };
-                    let base_dim = shade(active.is_some_and(|x| n < x), h);
+                    let sung = !on && (active.is_some_and(|x| n < x) || (synced && now >= line.until));
+                    let base_dim = shade(sung, h);
                     let dim = if standalone_bg { base_dim.fade(0.78) } else { base_dim };
                     let peak = if standalone_bg { WHITE.fade(0.84) } else { WHITE };
                     let bright = dim.lerp(peak, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) });

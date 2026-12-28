@@ -1666,6 +1666,10 @@ impl Context {
     pub fn popup_open(&self, id: Id) -> bool {
         self.open_popups.get(&id).copied().unwrap_or(false)
     }
+    /// Returns `true` if any popup is currently open.
+    pub fn any_popup_open(&self) -> bool {
+        self.open_popups.values().any(|&v| v)
+    }
     /// Opens or closes the popup `id`.
     pub fn set_popup(&mut self, id: Id, open: bool) {
         self.open_popups.insert(id, open);

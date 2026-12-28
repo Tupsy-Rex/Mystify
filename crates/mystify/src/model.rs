@@ -297,6 +297,30 @@ pub struct ArtworkPreview {
     pub gallery: bool,
     pub opened: f64,
     pub closing: Option<(f64, f32)>,
+    pub zoom: f32,
+    pub target_zoom: f32,
+    pub pan: Vec2,
+    pub tilt: Vec2,
+    pub dragging: bool,
+    pub drag_moved: bool,
+}
+impl ArtworkPreview {
+    pub fn new(art: ImageSet, source: Rect, round: bool, gallery: bool, opened: f64) -> Self {
+        Self {
+            art,
+            source,
+            round,
+            gallery,
+            opened,
+            closing: None,
+            zoom: 1.0,
+            target_zoom: 1.0,
+            pan: Vec2::ZERO,
+            tilt: Vec2::ZERO,
+            dragging: false,
+            drag_moved: false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -750,6 +774,9 @@ pub struct Extras {
     /// Fraction of the stage width given to the Cover/Controls column when Lyrics are open. 0 is the default.
     #[serde(default)]
     pub stage_split: f32,
+    /// Optional subtle live audio frequency visualizer shown in Full-Screen Mode.
+    #[serde(default)]
+    pub stage_visualizer: bool,
     /// Legacy zoom in tens of percentage points relative to 100%.
     pub zoom: i8,
     #[serde(skip_serializing_if = "Option::is_none")]

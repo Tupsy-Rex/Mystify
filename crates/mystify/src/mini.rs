@@ -600,6 +600,7 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->bool{
         });
     };
     let active=snapshot.lyrics.line(l,snapshot.position_ms);
+    let now_ms=snapshot.position_ms.saturating_add_signed(snapshot.lyrics.offset);
     let synced=l.sync_type!="UNSYNCED";
     let lines=&l.lines[..l.lines.len().min(2048)];
     let page_id=Arc::as_ptr(page.unwrap()) as usize;
@@ -627,7 +628,7 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->bool{
             for (i,line) in lines.iter().enumerate(){
                 let r=row(ui,heights[i]);
                 if !ui.clip.intersects(&r){continue;}
-                let on=synced&&active==Some(i);
+                let on=synced&&sung::is_line_active(l,i,active,now_ms);
                 let words=if line.words.trim().is_empty(){"· · ·"}else{line.words.as_str()};
                 let color=if !synced||on{WHITE}else{MUTED.fade(0.66)};
                 let layout=ui.layout_text(words,&style);

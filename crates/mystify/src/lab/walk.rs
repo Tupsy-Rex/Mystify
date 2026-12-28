@@ -2833,7 +2833,7 @@ async fn enlarge_artwork() {
             match kind {
                 "album" => w.tap(Key::Escape),
                 "playlist" => w.click("Close artwork"),
-                _ => w.press(vec2(380., 270.)),
+                _ => w.press(vec2(24., 24.)),
             }
             assert!(w.desk().v.enlarged_art.as_ref().is_some_and(|p| p.closing.is_some()));
             w.wait().await;
