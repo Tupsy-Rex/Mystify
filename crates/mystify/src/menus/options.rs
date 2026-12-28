@@ -39,11 +39,16 @@ impl Desk {
             ShuffleStyle => {
                 use mystify_player::ShuffleMode;
                 for (mode, label) in Self::shuffle_choices() {
-                    let icon = if mode == self.shuffle_mode() { Icon::Check } else { Icon::Shuffle };
+                    let icon = if mode == self.shuffle_mode() {
+                        Icon::Check
+                    } else {
+                        Self::shuffle_style_icon(mode)
+                    };
                     let hint = match mode {
                         ShuffleMode::Random => tr("Any order"),
                         ShuffleMode::Balanced => tr("Space out artists"),
                         ShuffleMode::Fresh => tr("Less recent first"),
+                        ShuffleMode::Smart => tr("Mix in recommendations"),
                     };
                     list.push(Entry::new(icon, label, Do::ShuffleMode(mode)).hint(hint));
                 }
@@ -179,17 +184,22 @@ impl Desk {
             list.push(Entry::new(Icon::Play, tr("Play once"), Do::PlayOnce));
             list.push(Entry::new(Icon::Forward, tr("Play next"), Do::Queue(true)));
         }
+        let mut add = Entry::submenu(
+            Icon::Plus,
+            tr("Add to playlist"),
+            SubKind::Pick(Box::new(t.clone())),
+        );
+        if available {
+            add = add.divider();
+        }
+        list.push(add);
         if !local {
-            let mut add = Entry::submenu(
-                Icon::Plus,
-                tr("Add to playlist"),
-                SubKind::Pick(Box::new(t.clone())),
-            );
-            if available {
-                add = add.divider();
-            }
-            list.push(add);
-            if t.uri.starts_with("spotify:track:") {
+            if t.uri.starts_with("spotify:track:")
+                || (t.uri.starts_with("spotify:episode:")
+                    && (self.likes.contains(&t.uri)
+                        || t.album.is_some()
+                        || self.route == Route::item(LIKED)))
+            {
                 let saved = self.saved(&t.uri);
                 list.push(Entry::new(
                     Icon::Heart,
@@ -290,59 +300,61 @@ impl Desk {
                     Do::Credits(Box::new(t.clone())),
                 ));
             }
-            if let Some((u, id)) = src {
-                if let Some(Page::List(p)) =
-                    self.pages.get(&Route::item(u)).map(AsRef::as_ref)
-                {
-                    if let Some(i) = p.uids.iter().position(|v| v == id) {
-                        let mv = |pos| Do::Change(Change::Move(u.clone(), id.clone(), pos));
-                        let mut added = false;
-                        let mut add = |entry: Entry| {
-                            if !added {
-                                list.push(Entry {
-                                    divider: true,
-                                    ..entry
-                                });
-                                added = true;
-                            } else {
-                                list.push(entry);
-                            }
-                        };
-                        if self.playlist_sort_for(u, false).key == PlaylistSort::Custom {
-                            if i > 0 {
-                                add(Entry::new(
-                                    Icon::ChevronUp,
-                                    tr("Move up"),
-                                    mv(Position::BeforeUid(p.uids[i - 1].clone())),
-                                ));
-                                add(Entry::new(
-                                    Icon::ArrowUp,
-                                    tr("Move to top"),
-                                    mv(Position::Top),
-                                ))
-                            }
-                            if i + 1 < p.uids.len() {
-                                add(Entry::new(
-                                    Icon::ChevronDown,
-                                    tr("Move down"),
-                                    mv(Position::AfterUid(p.uids[i + 1].clone())),
-                                ));
-                                add(Entry::new(
-                                    Icon::Download,
-                                    tr("Move to bottom"),
-                                    mv(Position::Bottom),
-                                ))
-                            }
+        }
+        if let Some((u, id)) = src {
+            if let Some(Page::List(p)) =
+                self.pages.get(&Route::item(u)).map(AsRef::as_ref)
+            {
+                if let Some(i) = p.uids.iter().position(|v| v == id) {
+                    let mv = |pos| Do::Change(Change::Move(u.clone(), id.clone(), pos));
+                    let mut added = false;
+                    let mut add = |entry: Entry| {
+                        if !added {
+                            list.push(Entry {
+                                divider: true,
+                                ..entry
+                            });
+                            added = true;
+                        } else {
+                            list.push(entry);
                         }
-                        add(Entry::new(
-                            Icon::Trash,
-                            tr("Remove from playlist"),
-                            Do::Change(Change::Remove(u.clone(), id.clone())),
-                        )
-                        .danger())
+                    };
+                    if self.playlist_sort_for(u, false).key == PlaylistSort::Custom {
+                        if i > 0 {
+                            add(Entry::new(
+                                Icon::ChevronUp,
+                                tr("Move up"),
+                                mv(Position::BeforeUid(p.uids[i - 1].clone())),
+                            ));
+                            add(Entry::new(
+                                Icon::ArrowUp,
+                                tr("Move to top"),
+                                mv(Position::Top),
+                            ))
+                        }
+                        if i + 1 < p.uids.len() {
+                            add(Entry::new(
+                                Icon::ChevronDown,
+                                tr("Move down"),
+                                mv(Position::AfterUid(p.uids[i + 1].clone())),
+                            ));
+                            add(Entry::new(
+                                Icon::Download,
+                                tr("Move to bottom"),
+                                mv(Position::Bottom),
+                            ))
+                        }
                     }
+                    add(Entry::new(
+                        Icon::Trash,
+                        tr("Remove from playlist"),
+                        Do::Change(Change::Remove(u.clone(), id.clone())),
+                    )
+                    .danger())
                 }
             }
+        }
+        if !local {
             list.push(share_entry(&t.uri, ctx).divider());
         }
         list
@@ -517,11 +529,7 @@ impl Desk {
                     Do::CoverReset(u.clone()),
                 ));
             }
-            if self
-                .download
-                .as_ref()
-                .is_some_and(|d| canonical_uri(&d.uri) == canonical_uri(&u))
-            {
+            if self.is_downloading(&u) {
                 list.push(Entry::new(
                     Icon::Close,
                     tr("Cancel download"),

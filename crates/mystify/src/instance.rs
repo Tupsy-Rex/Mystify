@@ -373,14 +373,14 @@ mod imp {
                 return true;
             }
             for (bin, args) in [
-                ("wmctrl", vec!["-a", "Mystify"]),
+                ("wmctrl", vec!["-a", "Penguify"]),
                 (
                     "xdotool",
                     vec![
                         "search",
                         "--onlyvisible",
                         "--name",
-                        "^Mystify$",
+                        "^(Penguify|Mystify)$",
                         "windowactivate",
                         "--sync",
                     ],

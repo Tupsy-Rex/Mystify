@@ -1,6 +1,12 @@
-//! Shortcuts that work while another window has the focus. Windows only.
+//! Shortcuts that work while another window has the focus. On Windows, and on Linux desktops that
+//! offer them.
 use rust_glass::context::Waker;
 use std::sync::mpsc::Receiver;
+
+#[cfg(target_os = "linux")]
+pub mod portal;
+#[cfg(target_os = "linux")]
+use portal as imp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hotkey {
@@ -11,9 +17,23 @@ pub enum Hotkey {
     Quieter,
 }
 
+/// How far the Linux desktop is with our shortcuts.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum State {
+    /// It may be asking the user.
+    #[default]
+    Waiting,
+    /// With the keys that were chosen.
+    Ready(String),
+    Refused,
+    Unavailable,
+}
+
 pub struct Hotkeys {
     pressed: Receiver<Hotkey>,
     /// Combinations another program has taken.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub taken: Vec<&'static str>,
     _listener: imp::Listener,
 }
@@ -28,9 +48,14 @@ impl Hotkeys {
     pub fn next(&self) -> Option<Hotkey> {
         self.pressed.try_recv().ok()
     }
+
+    #[cfg(target_os = "linux")]
+    pub fn state(&self) -> State {
+        self._listener.state()
+    }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 mod imp {
     use super::*;
 

@@ -186,6 +186,28 @@ impl Widget for Segmented<'_> {
         // How much of the platter stays under the lifted lens.
         let clear = lerp(0.68, 0.92, ui.ctx.theme.tint_above_default());
 
+        if let Some(b) = ui.ctx.theme.breeze {
+            // Buttons that share a frame, with the chosen one pressed in.
+            let at = ui.ctx.input.pointer.filter(|_| r.hovered);
+            let radius = crate::theme::Breeze::RADIUS;
+            let chosen = Rect::from_center_size(vec2(ox + d.pos.value, rect.center().y), vec2(cell_w, h));
+            let mut p = ui.painter();
+            p.fill(rect, radius, b.button);
+            p.fill(chosen, radius, b.checked());
+            for (i, c) in cells.iter().enumerate() {
+                if i > 0 {
+                    p.line(vec2(c.min.x, c.min.y + 1.0), vec2(c.min.x, c.max.y - 1.0), 1.0, b.border);
+                }
+                if i != sel && at.is_some_and(|at| c.contains(at)) {
+                    p.stroke(*c, radius, 1.0, b.frame(1.0));
+                }
+                p.text_centered(*c, &texts[i].0, b.text, 1.0);
+            }
+            p.stroke(rect, radius, 1.0, b.border);
+            p.stroke(chosen, radius, 1.0, b.frame(1.0));
+            ui.focus_ring(r.id, rect, radius);
+            return r;
+        }
         let mut p = ui.painter();
         p.fill(rect, Corner::Capsule, track_c);
         let outside = p.add_mask(thumb, Corner::Capsule, true, Feather::default());

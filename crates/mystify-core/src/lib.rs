@@ -5,6 +5,7 @@ pub mod actions;
 pub mod auth;
 pub mod cache;
 pub mod canvas;
+pub mod cast;
 pub mod catalog;
 pub mod client;
 pub mod dj;
@@ -15,6 +16,7 @@ pub mod local_files;
 pub mod login;
 pub mod lyrics;
 pub mod mix;
+pub mod tags;
 pub mod pathfinder;
 pub mod playplay;
 pub mod podcast;
@@ -26,6 +28,8 @@ pub mod time_zone;
 pub mod user_data;
 pub mod util;
 mod proto;
+
+pub use mystify_audio::{ID, NAME};
 
 pub use auth::{AccessToken, AuthSession, Dbrts};
 pub use login::{await_device_login, load_stored_session, refresh_stored_session, save_stored_session, start_device_login, StoredSession};

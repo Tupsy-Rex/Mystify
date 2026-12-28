@@ -3,6 +3,38 @@
 use crate::color::Color;
 use crate::material::Material;
 
+/// Colors of the Breeze style of KDE. With them, widgets take its shapes as well: framed buttons
+/// and fields with small corners, check boxes, and round slider handles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Breeze {
+    /// Buttons, slider handles and boxes.
+    pub button: Color,
+    /// Fields to type in.
+    pub view: Color,
+    /// Frames around all of them.
+    pub border: Color,
+    /// Selections, filled tracks, and frames under the pointer.
+    pub highlight: Color,
+    /// Labels, and the mark in a check box.
+    pub text: Color,
+}
+
+impl Breeze {
+    /// Corner radius of everything with a frame, in points.
+    pub const RADIUS: f32 = 5.0;
+    /// Diameter of a slider handle, in points.
+    pub const HANDLE: f32 = 18.0;
+
+    /// Fill of a control that is on.
+    pub fn checked(&self) -> Color {
+        self.button.lerp(self.highlight.alpha(1.0), 0.25)
+    }
+    /// Frame of a control, the more colorful the more it is in use.
+    pub fn frame(&self, used: f32) -> Color {
+        self.border.lerp(self.highlight.lerp(self.text, 0.25), used.clamp(0.0, 1.0))
+    }
+}
+
 /// Appearance and accessibility settings. Change them through
 /// [`Context::theme`](crate::Context::theme) at any time.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,6 +62,11 @@ pub struct Theme {
     /// Paints glass as plain surfaces of this color. Nothing is captured or blurred then, so the
     /// renderer keeps no backdrops in memory.
     pub flat: Option<Color>,
+    /// Draws widgets in the Breeze style. Needs [`Theme::flat`].
+    pub breeze: Option<Breeze>,
+    /// Colors that are drawn as others, whatever their opacity. An app made for light text on dark
+    /// names its white here to get dark text on light. Images keep their colors.
+    pub recolor: Vec<(Color, Color)>,
     /// Replaces bouncy springs with short, calm ones and turns off stretching.
     pub reduce_motion: bool,
     /// Strengthens outlines and edges.
@@ -72,6 +109,8 @@ impl Default for Theme {
             adaptive: true,
             reduce_transparency: false,
             flat: None,
+            breeze: None,
+            recolor: Vec::new(),
             reduce_motion: false,
             increase_contrast: false,
             regular: Material::REGULAR,

@@ -136,7 +136,7 @@ impl Pathfinder {
         .await
     }
 
-    /// `[verified]` queryArtistDiscographyAll (used to find the earliest release).
+    /// `[verified]` queryArtistDiscographyAll (used to paginate full discographies and find the earliest release).
     pub async fn artist_discography_all(
         &self,
         uri: &str,
@@ -145,6 +145,58 @@ impl Pathfinder {
     ) -> Result<Value, SpotifyError> {
         self.persisted(
             "queryArtistDiscographyAll",
+            json!({ "uri": uri, "offset": offset, "limit": limit }),
+        )
+        .await
+    }
+
+    pub async fn artist_discography_albums(
+        &self,
+        uri: &str,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Value, SpotifyError> {
+        self.persisted(
+            "queryArtistDiscographyAlbums",
+            json!({ "uri": uri, "offset": offset, "limit": limit }),
+        )
+        .await
+    }
+
+    pub async fn artist_discography_singles(
+        &self,
+        uri: &str,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Value, SpotifyError> {
+        self.persisted(
+            "queryArtistDiscographySingles",
+            json!({ "uri": uri, "offset": offset, "limit": limit }),
+        )
+        .await
+    }
+
+    pub async fn artist_discography_compilations(
+        &self,
+        uri: &str,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Value, SpotifyError> {
+        self.persisted(
+            "queryArtistDiscographyCompilations",
+            json!({ "uri": uri, "offset": offset, "limit": limit }),
+        )
+        .await
+    }
+
+    pub async fn artist_appears_on(
+        &self,
+        uri: &str,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Value, SpotifyError> {
+        self.persisted(
+            "queryArtistAppearsOn",
             json!({ "uri": uri, "offset": offset, "limit": limit }),
         )
         .await

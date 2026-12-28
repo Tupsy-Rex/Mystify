@@ -12,7 +12,14 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+#[cfg(not(target_os = "linux"))]
 const RELEASES_API: &str = "https://api.github.com/repos/Angelydapeely56/Mystify/releases/latest";
+/// Penguify by the number of its repository, which stays when that gets another name.
+#[cfg(target_os = "linux")]
+const RELEASES_API: &str = "https://api.github.com/repositories/1512759035/releases/latest";
+/// Counts the Linux releases of one version: the 2 of `v0.8.3-linux.2`.
+#[cfg(target_os = "linux")]
+const LINUX_RELEASE: &str = include_str!("../../../packaging/linux-release");
 const MAX_UPDATE_BYTES: u64 = 400 * 1024 * 1024;
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -25,6 +32,9 @@ struct AssetJson {
 #[derive(Clone, Debug, serde::Deserialize)]
 struct ReleaseJson {
     tag_name: String,
+    #[cfg(target_os = "linux")]
+    #[serde(default)]
+    html_url: String,
     #[serde(default)]
     assets: Vec<AssetJson>,
 }
@@ -53,6 +63,33 @@ pub(super) fn version_newer(latest: &str, current: &str) -> bool {
     parse_version(latest) > parse_version(current)
 }
 
+/// Whether a release is newer than this program.
+#[cfg(not(target_os = "linux"))]
+fn release_newer(tag: &str) -> bool {
+    version_newer(tag, CURRENT_VERSION)
+}
+
+#[cfg(target_os = "linux")]
+fn release_newer(tag: &str) -> bool {
+    linux_version(tag) > linux_version(&format!("{CURRENT_VERSION}-linux.{}", LINUX_RELEASE.trim()))
+}
+
+#[cfg(target_os = "linux")]
+fn linux_version(tag: &str) -> ((u32, u32, u32), u32) {
+    let release = tag.trim().split_once("-linux.").and_then(|(_, n)| n.parse().ok()).unwrap_or(0);
+    (parse_version(tag), release)
+}
+
+/// A Flatpak or a package gets its new version from where it came from.
+#[cfg(target_os = "linux")]
+fn updates_itself() -> bool {
+    linux::entries::can_add()
+}
+#[cfg(not(target_os = "linux"))]
+fn updates_itself() -> bool {
+    true
+}
+
 fn checksum_from_sums(text: &str, asset: &str) -> Option<String> {
     for line in text.lines() {
         let mut fields = line.split_whitespace();
@@ -73,7 +110,7 @@ fn asset_name(version: &str) -> String {
 
 /// `APPIMAGE` is inherited, so it can belong to the program that started us.
 #[cfg(target_os = "linux")]
-fn own_appimage() -> Option<PathBuf> {
+pub fn own_appimage() -> Option<PathBuf> {
     let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     appimage_of(&std::env::current_exe().ok()?, var("APPIMAGE")?, &var("APPDIR")?)
 }
@@ -86,10 +123,14 @@ fn appimage_of(exe: &Path, appimage: PathBuf, appdir: &Path) -> Option<PathBuf> 
 
 #[cfg(target_os = "linux")]
 fn asset_name(version: &str) -> String {
-    if own_appimage().is_some() {
-        format!("Mystify-{version}-x86_64.AppImage")
+    // The files are named after the version alone.
+    let version = version.split("-linux.").next().unwrap_or(version);
+    if linux::sandboxed() {
+        format!("Penguify-{version}-x86_64.flatpak")
+    } else if own_appimage().is_some() {
+        format!("Penguify-{version}-x86_64.AppImage")
     } else {
-        format!("Mystify-{version}-linux-x86_64")
+        format!("Penguify-{version}-linux-x86_64")
     }
 }
 
@@ -124,7 +165,7 @@ fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
         .map_err(|e| format!("update check: {e}"))?
         .json()
         .map_err(|e| format!("update check: {e}"))?;
-    if !version_newer(&release.tag_name, CURRENT_VERSION) {
+    if !release_newer(&release.tag_name) {
         return Ok(None);
     }
     let version = release.tag_name.trim().trim_start_matches(['v', 'V']).to_string();
@@ -136,6 +177,11 @@ fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
         .ok_or_else(|| format!("release {} has no asset {wanted}", release.tag_name))?;
     if asset.size == 0 || asset.size > MAX_UPDATE_BYTES {
         return Err(tr("release asset has an invalid size").into());
+    }
+    #[cfg(target_os = "linux")]
+    if !updates_itself() {
+        // Only the page of the release gets opened, so there is nothing to check.
+        return Ok(Some(UpdateRelease { version, asset: wanted, url: release.html_url, size: asset.size, sha256: String::new() }));
     }
     let sums_asset = release
         .assets
@@ -566,9 +612,9 @@ fn write_user_desktop(exe: &Path) {
     }
     let exec = exe.to_string_lossy().replace('"', "\\\"");
     let text = format!(
-        "[Desktop Entry]\nType=Application\nName=Mystify\nComment=Independent Spotify client\nExec=\"{exec}\"\nIcon=mystify\nTerminal=false\nCategories=AudioVideo;Audio;Player;\n"
+        "[Desktop Entry]\nType=Application\nName=Penguify\nComment=Independent Spotify client\nExec=\"{exec}\"\nIcon=penguify\nTerminal=false\nCategories=AudioVideo;Audio;Player;\n"
     );
-    let _ = fs::write(dir.join("mystify.desktop"), text);
+    let _ = fs::write(dir.join("penguify.desktop"), text);
 }
 
 fn prune_previous() {
@@ -1011,7 +1057,7 @@ impl Updater {
         }
         let release = self.offer.clone().unwrap();
         let screen = ctx.screen;
-        let area = Rect::from_center_size(screen.center(), vec2(446., 274.));
+        let area = Rect::from_center_size(screen.center(), vec2(440., 260.));
         let layer = ctx.layer(Id::new("update-modal-scrim"), Order::Modal);
         ctx.interact(
             Id::new("update-modal-block"),
@@ -1033,6 +1079,9 @@ impl Updater {
         let downloading = self.transfer.is_some();
         let ready = self.ready.is_some();
         let failed = self.failed.is_some();
+        if open && !downloading && ctx.input.take_key(Key::Escape) {
+            clicked_secondary = true;
+        }
         let fraction = self
             .offer
             .as_ref()
@@ -1050,32 +1099,19 @@ impl Updater {
         Panel::new(("update-modal", self.opened.to_bits()), panel_rect)
             .presence(t)
             .order(Order::Popup)
-            .padding(0.)
+            .padding(26.)
             .corner(30.)
             .show(ctx, |ui| {
                 ui.opacity = t;
-                let full = ui.available();
-                ui.painter().gradient(
-                    full,
-                    30.,
-                    Color::hex(0x2a335f).fade(0.76),
-                    Color::hex(0x0b0c1a).fade(0.86),
-                    vec2(0.16, 1.),
-                );
-                ui.painter().stroke(full, 30., 1., Color::white(0.17));
-                // Soft top highlight like the FearLink update glass.
-                ui.painter().gradient(
-                    rect(full.left() + 28., full.top() + 1., full.width() - 56., 70.),
-                    0.,
-                    Color::hex(0x7b9aff).fade(0.10),
-                    Color::TRANSPARENT,
-                    vec2(0., 1.),
-                );
+                let a = ui.available();
+                if ui.ctx.theme.flat.is_some() {
+                    ui.painter().stroke(a.expand(26.), 8., 1., Color::white(0.08));
+                }
                 center(
                     ui,
-                    sub(full, 16., 24., full.width() - 32., 40.),
+                    sub(a, 0., 2., a.width(), 36.),
                     tr("Update Available"),
-                    27.,
+                    25.,
                     Weight::Bold,
                     WHITE,
                 );
@@ -1107,11 +1143,11 @@ impl Updater {
                 };
                 center(
                     ui,
-                    sub(full, 16., 66., full.width() - 32., 24.),
+                    sub(a, 0., 40., a.width(), 22.),
                     &detail,
-                    14.5,
+                    14.,
                     Weight::Medium,
-                    Color::white(0.64),
+                    MUTED,
                 );
                 let primary_label = if downloading {
                     if paused {
@@ -1123,12 +1159,14 @@ impl Updater {
                     tr("Update & Restart")
                 } else if failed {
                     tr("Try Again")
+                } else if !updates_itself() {
+                    tr("Open download page")
                 } else {
                     tr("Update Now")
                 };
                 clicked_primary = update_primary(
                     ui,
-                    sub(full, 26., 112., full.width() - 52., 58.),
+                    sub(a, 0., 84., a.width(), 50.),
                     primary_label,
                     downloading,
                     fraction,
@@ -1136,13 +1174,11 @@ impl Updater {
                 );
                 let secondary = if downloading {
                     tr("Cancel")
-                } else if ready {
-                    tr("Not Now")
                 } else {
                     tr("Not Now")
                 };
-                clicked_secondary =
-                    update_secondary(ui, sub(full, 26., 188., full.width() - 52., 52.), secondary);
+                clicked_secondary |=
+                    update_secondary(ui, sub(a, 0., 146., a.width(), 46.), secondary);
             });
         if clicked_primary && open {
             if let Some(t) = &self.transfer {
@@ -1164,7 +1200,12 @@ impl Updater {
                     }
                 }
             } else if let Some(release) = self.offer.clone() {
-                self.start_download(release);
+                if updates_itself() {
+                    self.start_download(release);
+                } else {
+                    ctx.host_commands.push(rust_glass::context::HostCommand::OpenUrl(release.url));
+                    self.dismiss(now);
+                }
             }
             ctx.request_repaint();
         }
@@ -1189,9 +1230,10 @@ pub(super) fn update_primary(
         .ctx
         .animate_bool(id.with("collapse"), downloading, Tuning::new(0.32, 1.0))
         .clamp(0., 1.);
+    let side = slot.height();
     let r = Rect::from_center_size(
         slot.center(),
-        vec2(slot.width() + (58. - slot.width()) * t, 58. - 4. * t),
+        vec2(slot.width() + (side - slot.width()) * t, side - 2. * t),
     );
     let response = ui.interact(id, r, Sense::Click);
     if ui.enabled {
@@ -1223,9 +1265,18 @@ pub(super) fn update_primary(
         ui.ctx.request_repaint();
     }
     let body = r.shrink(press * 1.5);
+    let corner = if css::kde() { Corner::Radius(rust_glass::Breeze::RADIUS) } else { Corner::Capsule };
+    let flat = ui.ctx.theme.flat.is_some();
     let theme = css::active();
     let op = theme.button_opacity.unwrap_or(1.0);
     let fg = theme.button_active_color.unwrap_or(Color::WHITE).fade(op);
+    let hover_tint = |c: Color| {
+        if flat && c.luma() > 0.85 {
+            c.lerp(Color::hex(0xe2e2e2), hover * 0.6)
+        } else {
+            c.lerp(Color::white(c.a), hover * 0.14)
+        }
+    };
     {
         let mut p = ui.painter();
         if t < 0.98 {
@@ -1233,26 +1284,38 @@ pub(super) fn update_primary(
             let default_bottom = Color::hex(0x2f70f2).lerp(Color::hex(0x4e92ff), hover);
             let base = theme
                 .button_active_bg
-                .map(|c| c.lerp(Color::white(c.a), hover * 0.14))
+                .map(hover_tint)
                 .unwrap_or(default_base)
                 .fade(op);
             let bottom = theme
                 .button_active_bg_bottom
                 .or(theme.button_active_bg)
-                .map(|c| c.lerp(Color::white(c.a), hover * 0.14))
+                .map(hover_tint)
                 .unwrap_or(default_bottom)
                 .fade(op);
-            let glow = theme
-                .button_active_bg
-                .unwrap_or(Color::hex(0x3f7dff))
-                .fade((0.28 + 0.12 * hover) * (1. - t) * op);
-            let border = theme
-                .button_border
-                .unwrap_or_else(|| Color::white(0.18 * (1. - t)))
-                .fade(op);
-            p.shadow(body, Corner::Capsule, 15., glow);
-            p.gradient(body, Corner::Capsule, base, bottom, vec2(0.15, 1.));
-            p.stroke(body, Corner::Capsule, 1., border);
+            if !flat {
+                let glow = if base.luma() < 0.85 {
+                    theme
+                        .button_active_bg
+                        .unwrap_or(Color::hex(0x3f7dff))
+                        .fade((0.28 + 0.12 * hover) * (1. - t) * op)
+                } else {
+                    Color::black(0.22 * (1. - t) * op)
+                };
+                p.shadow(body, corner, 15., glow);
+            }
+            p.gradient(body, corner, base, bottom, vec2(0.15, 1.));
+            if flat {
+                if let Some(border) = theme.button_border.filter(|b| b.a > 0.) {
+                    p.stroke(body, corner, 1., border.fade(op));
+                }
+            } else {
+                let border = theme
+                    .button_border
+                    .unwrap_or_else(|| Color::white(0.18 * (1. - t)))
+                    .fade(op);
+                p.stroke(body, corner, 1., border);
+            }
         }
         if t > 0.01 {
             let c = Color::white(t);
@@ -1277,7 +1340,14 @@ pub(super) fn update_primary(
     }
     if t < 0.6 {
         let alpha = ((0.6 - t) / 0.6).clamp(0., 1.);
-        center(ui, body, label, 18., Weight::Bold, fg.fade(alpha));
+        center(
+            ui,
+            body.shrink2(vec2(14., 0.)),
+            label,
+            16.5,
+            Weight::Bold,
+            fg.fade(alpha),
+        );
     }
     ui.focus_ring(id, r, Corner::Capsule);
     response.clicked()
@@ -1300,39 +1370,50 @@ pub(super) fn update_secondary(ui: &mut Ui, slot: Rect, label: &str) -> bool {
         .ctx
         .animate_bool(id.with("down"), response.held, Tuning::PRESS);
     let body = slot.shrink(press * 1.5);
+    let corner = if css::kde() { Corner::Radius(rust_glass::Breeze::RADIUS) } else { Corner::Capsule };
+    let flat = ui.ctx.theme.flat.is_some();
     let theme = css::active();
     let op = theme.button_opacity.unwrap_or(1.0);
-    let base_top = theme
-        .button_bg
-        .unwrap_or_else(|| Color::white(0.13 + 0.07 * hover));
-    let base_bottom = theme
-        .button_bg_bottom
-        .or(theme.button_bg)
-        .unwrap_or_else(|| Color::white(0.085 + 0.06 * hover));
-    let (top, bottom) = if let Some(hov) = theme.button_hover_bg {
-        (base_top.lerp(hov, hover), base_bottom.lerp(hov, hover))
+    let (top, bottom, border, fg) = if flat {
+        let fill = Color::white(0.09 + 0.07 * hover).fade(op);
+        let border = Color::white(0.14 + 0.10 * hover).fade(op);
+        let fg = theme.button_color.unwrap_or_else(text_color).fade(op);
+        (fill, fill, border, fg)
     } else {
-        (base_top, base_bottom)
+        let base_top = theme
+            .button_bg
+            .unwrap_or_else(|| Color::white(0.13 + 0.07 * hover));
+        let base_bottom = theme
+            .button_bg_bottom
+            .or(theme.button_bg)
+            .unwrap_or_else(|| Color::white(0.085 + 0.06 * hover));
+        let (top, bottom) = if let Some(hov) = theme.button_hover_bg {
+            (base_top.lerp(hov, hover), base_bottom.lerp(hov, hover))
+        } else {
+            (base_top, base_bottom)
+        };
+        let border = theme
+            .button_border
+            .unwrap_or_else(|| Color::white(0.12 + 0.08 * hover))
+            .fade(op);
+        let fg = theme
+            .button_color
+            .unwrap_or_else(|| Color::WHITE.fade(0.94))
+            .fade(op);
+        (top.fade(op), bottom.fade(op), border, fg)
     };
-    let border = theme
-        .button_border
-        .unwrap_or_else(|| Color::white(0.10 + 0.08 * hover))
-        .fade(op);
-    let fg = theme
-        .button_color
-        .unwrap_or_else(|| Color::WHITE.fade(0.94))
-        .fade(op);
     let mut p = ui.painter();
-    p.gradient(
-        body,
-        Corner::Capsule,
-        top.fade(op),
-        bottom.fade(op),
-        vec2(0.15, 1.),
-    );
-    p.stroke(body, Corner::Capsule, 1., border);
+    p.gradient(body, corner, top, bottom, vec2(0.15, 1.));
+    p.stroke(body, corner, 1., border);
     drop(p);
-    center(ui, body, label, 17., Weight::Bold, fg);
+    center(
+        ui,
+        body.shrink2(vec2(14., 0.)),
+        label,
+        15.5,
+        Weight::Semibold,
+        fg,
+    );
     ui.focus_ring(id, slot, Corner::Capsule);
     response.clicked()
 }
@@ -1565,7 +1646,7 @@ impl News {
                                     ui.painter().text(
                                         vec2(r.left() + 46., r.top()),
                                         &laid,
-                                        WHITE.fade(0.84),
+                                        text_color().fade(0.84),
                                     );
                                 } else {
                                     let laid = ui.layout_text(&line.text, &top_style);
@@ -1577,7 +1658,7 @@ impl News {
                                         Icon::Check,
                                         accent_color(),
                                     );
-                                    ui.painter().text(vec2(r.left() + 34., r.top()), &laid, WHITE);
+                                    ui.painter().text(vec2(r.left() + 34., r.top()), &laid, text_color());
                                 }
                             }
                             ui.space(4.);
@@ -1614,7 +1695,7 @@ mod tests {
     fn check_public_release() {
         let latest = fetch_latest().expect("query Mystify releases");
         if let Some(release) = latest {
-            assert!(version_newer(&release.version, CURRENT_VERSION));
+            assert!(release_newer(&release.version));
             assert_eq!(release.asset, asset_name(&release.version));
         }
     }
@@ -1680,6 +1761,71 @@ mod tests {
         assert!(!version_newer("v0.2.0", "0.2.0"));
         assert!(!version_newer("0.1.9", "0.2.0"));
         assert_eq!(parse_version("v1.2.3-beta"), (1, 2, 3));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_releases_of_one_version_are_counted() {
+        let own: u32 = LINUX_RELEASE.trim().parse().expect("a number");
+        let tag = |n| format!("v{CURRENT_VERSION}-linux.{n}");
+        assert!(!release_newer(&tag(own)), "the one that runs");
+        assert!(!release_newer(&tag(own - 1)));
+        assert!(!release_newer(&format!("v{CURRENT_VERSION}")), "without a count");
+        assert!(release_newer(&tag(own + 1)));
+        assert!(release_newer("v99.0.0-linux.1"), "a new version starts from one");
+        assert!(!release_newer("v0.0.1-linux.99"));
+        assert_eq!(asset_name("9.1.0-linux.3"), asset_name("9.1.0"));
+    }
+
+    /// Downloads from a server on this computer, and puts the file in the place of the old one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_update_takes_the_place_of_the_old_program() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("penguify-update-{}", unique_suffix()));
+        fs::create_dir_all(&dir).unwrap();
+        let (app, mark) = (dir.join("Penguify.AppImage"), dir.join("started"));
+        let new = format!("#!/bin/sh\necho \"$1\" > '{}'\n", mark.display());
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/new", server.local_addr().unwrap());
+        let body = new.clone();
+        let serving = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut to, _) = server.accept().unwrap();
+                let _ = to.read(&mut [0; 2048]);
+                write!(to, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let digest = ring::digest::digest(&ring::digest::SHA256, new.as_bytes());
+        let sha256: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        let release = |sha256: &str| UpdateRelease {
+            version: "9.0.0-linux.1".into(), asset: "new".into(), url: url.clone(), size: new.len() as u64, sha256: sha256.into(),
+        };
+        let progress = DownloadProgress { bytes: AtomicU64::new(0), paused: AtomicBool::new(false), cancel: AtomicBool::new(false) };
+        let part = dir.join("new.part");
+        assert!(download_to_part(&release(&"0".repeat(64)), &part, &progress).is_err(), "another file than announced");
+        assert!(!part.exists());
+        download_to_part(&release(&sha256), &part, &progress).unwrap();
+        serving.join().unwrap();
+
+        fs::write(&app, "old").unwrap();
+        let stage = dir.join(".Penguify.AppImage.update");
+        fs::rename(&part, &stage).unwrap();
+        fs::set_permissions(&stage, fs::Permissions::from_mode(0o755)).unwrap();
+        let install = StagedInstall::ReplaceExe { stage: stage.clone(), target: app.clone(), spawn: app.clone(), user_desktop: false };
+        StagedUpdate { install, cleanup: true }.install().unwrap();
+        for _ in 0..100 {
+            if fs::read_to_string(&mark).is_ok_and(|t| !t.is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert_eq!(fs::read_to_string(&mark).unwrap().trim(), "--replace-instance", "the new one runs");
+        assert_eq!(fs::read_to_string(&app).unwrap(), new);
+        assert!(!stage.exists());
+        prune_backups(&app);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2, "only the program and its mark are left");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

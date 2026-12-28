@@ -144,6 +144,7 @@ impl Movie {
             ctx.remove_image(id)
         }
         self.frames.clear();
+        self.frames.shrink_to_fit();
         self.last = 0;
         self.video_retry_at = 0.;
         self.video_failures = 0;
@@ -186,6 +187,7 @@ impl Movie {
     }
     pub fn video_failed(&mut self, now: f64) {
         self.frames.clear();
+        self.frames.shrink_to_fit();
         self.last = 0;
         self.video_failures = self.video_failures.saturating_add(1);
         if self.video_failures >= 3 {
@@ -328,14 +330,14 @@ impl Desk {
                     .tracking()
                     .scale(0.52)
                     .width(b.width())
-                    .tint(WHITE)
-                    .track_color(Color::white(0.18)),
+                    .tint(text_color())
+                    .track_color(tone(0.18)),
             )
         });
         ui.ctx.access_label(r.id, tr("Seek"));
         if let Some(p) = r.pointer.filter(|_| r.hovered && !r.held && self.audio.duration_ms > 0) {
             // Match the travel of the thumb in rust-glass, including its half-width.
-            let inset = if ui.ctx.theme.flat.is_some() { 6. } else { 37. * 0.52 * 0.5 };
+            let inset = if css::kde() { rust_glass::Breeze::HANDLE * 0.5 } else if ui.ctx.theme.flat.is_some() { 6. } else { 37. * 0.52 * 0.5 };
             let at = seek_hover_ms(p.x - r.rect.left(), r.rect.width(), inset, duration);
             let anchor = rect(p.x, b.top(), 1., b.height());
             tooltip(ui.ctx, r.id, anchor, &format_ms(at));
@@ -368,7 +370,7 @@ impl Desk {
         let label = if self.extra.everyday.remaining {
             format!("−{}", format_ms(duration.saturating_sub((duration as f32 * pos) as u64)))
         } else { format_ms(duration) };
-        center(ui, time, &label, 12., Weight::Medium, MUTED.lerp(text_color(), h))
+        center(ui, time, &label, 12., Weight::Medium, muted_color().lerp(text_color(), h))
     }
     fn remote_volume_locked(&self) -> bool {
         self.remote_target().is_some_and(|id| {
@@ -482,8 +484,8 @@ impl Desk {
                         Slider::new(&mut v, 0.0..=1.0)
                             .scale(0.59)
                             .width(b.width())
-                            .tint(WHITE)
-                            .track_color(Color::white(0.18)),
+                            .tint(text_color())
+                            .track_color(tone(0.18)),
                     )
                 });
                 ui.ctx.access_label(r.id, tr("Volume"));
@@ -511,8 +513,8 @@ impl Desk {
         self.v.expanded ^= true;
         if !self.v.expanded {
             self.v.fullscreen = false
-        } else if self.v.pane == Pane::Lyrics {
-            // The lyrics that were open in the inspector move into the big player.
+        } else if self.v.lyrics_open || self.v.pane == Pane::Lyrics {
+            // The lyrics that were open move into the big player.
             self.show_mode(1)
         }
     }
@@ -532,6 +534,9 @@ impl Desk {
         let Some(t) = self.audio.now_playing.clone() else {
             return self.cover(ui, a, &ImageSet::default(), false, Icon::Heart);
         };
+        if css::active().parts.get(css::Part::PlayerCover) == 1 && t.narration.is_none() {
+            return self.record(ui, a, &t);
+        }
         let x = self.track_change(ui);
         let old = self.v.bar_old.clone().filter(|_| x < 0.5);
         if x >= 1. {
@@ -542,6 +547,29 @@ impl Desk {
         let mid = a.center() + vec2(side * a.width() * 0.10 * angle.sin(), 0.);
         let b = Rect::from_center_size(mid, vec2(a.width() * angle.cos().max(0.03), a.height() * (1. - 0.05 * angle.sin())));
         self.cover_squashed(ui, b, &old.unwrap_or(t).art, false, Icon::Music, 1., angle.sin() * 0.4)
+    }
+    /// The cover as the label of a record, which turns while the song plays.
+    fn record(&mut self, ui: &mut Ui, a: Rect, t: &Track) {
+        let id = Id::new("record");
+        let (mut angle, last): (f32, f64) = ui.ctx.get(id);
+        if self.audio.is_playing() && ui.ctx.input.focused && !ui.ctx.theme.reduce_motion && ui.ctx.quality != Quality::Low {
+            // 33⅓ turns a minute.
+            angle = (angle + (ui.ctx.time - last).clamp(0., 0.1) as f32 * 3.49) % std::f32::consts::TAU;
+            ui.ctx.request_repaint_after(Duration::from_millis(33));
+        }
+        let now = ui.ctx.time;
+        ui.ctx.set(id, (angle, now));
+        let (mid, r) = (a.center(), a.width() * 0.5);
+        let ring = |k: f32| Rect::from_center_size(mid, Vec2::splat(r * 2. * k));
+        ui.painter().fill(a, Corner::Capsule, Color::hex(0x0b0b0c));
+        for k in [0.94, 0.86, 0.78, 0.7] {
+            ui.painter().stroke(ring(k), Corner::Capsule, 1., Color::white(0.07));
+        }
+        for turn in [0., std::f32::consts::PI] {
+            ui.painter().arc(mid, r * 0.92, r * 0.26, angle + turn, 0.55, Color::white(0.), Color::white(0.16));
+        }
+        self.cover(ui, ring(0.6), &t.art, true, Icon::Music);
+        ui.painter().fill(ring(0.09), Corner::Capsule, Color::hex(0x0b0b0c));
     }
     /// Title over artists for the current track. Without one it offers Liked Songs.
     pub fn track_line(&mut self, ui: &mut Ui, a: Rect, size: f32) {
@@ -574,6 +602,12 @@ impl Desk {
             && self.audio.now_playing.as_ref().is_some_and(|n| n.uri == t.uri))
         .then(|| player_quality_line(self.audio.stream_format, &self.audio.format_label))
         .flatten();
+        let album = t.album.as_ref().map(|a| a.name.as_str()).filter(|a| !a.is_empty() && css::active().parts.get(css::Part::PlayerAlbum) == 1);
+        let format_line = match (album, format_line) {
+            (Some(album), Some(quality)) => Some(format!("{album} · {quality}")),
+            (Some(album), None) => Some(album.to_owned()),
+            (None, quality) => quality,
+        };
         let three = format_line.is_some() && a.height() >= size * 3.05;
         fn name(t: &Track) -> &str {
             if t.title.is_empty() {
@@ -668,7 +702,7 @@ impl Desk {
         }
         self.v.right_targets.push((a, Menu::track(t.clone(), None)));
         let (r, h) = hit(ui, "title", top, name(&t));
-        text(ui, top, name(&t), size, Weight::Semibold, WHITE.lerp(accent_color(), h));
+        text(ui, top, name(&t), size, Weight::Semibold, text_color().lerp(accent_color(), h));
         if r.clicked() && !self.open_song_release(&t) {
             self.expand_player()
         }
@@ -721,12 +755,21 @@ impl Desk {
         })
     }
     fn shuffle_button(&mut self, ui: &mut Ui, key: impl Hash, b: Rect) -> bool {
+        use mystify_player::ShuffleMode;
         self.v.right_targets.push((b, Menu::ShuffleStyle));
-        icon_hover(ui, key, b, Icon::Shuffle, tr("Shuffle"), self.audio.shuffle, |ui, r| {
+        let mode = self.shuffle_mode();
+        let glyph = Self::shuffle_style_icon(mode);
+        let tip = match mode {
+            ShuffleMode::Random => tr("Shuffle · Right-click to choose a style"),
+            ShuffleMode::Balanced => tr("Balanced shuffle · Right-click to choose a style"),
+            ShuffleMode::Fresh => tr("Fresh shuffle · Right-click to choose a style"),
+            ShuffleMode::Smart => tr("Smart shuffle · Right-click to choose a style"),
+        };
+        icon_hover(ui, key, b, glyph, tr("Shuffle"), self.audio.shuffle, |ui, r| {
             if r.secondary_clicked {
                 self.popup(ui.ctx, Menu::ShuffleStyle);
             } else {
-                tooltip(ui.ctx, r.id, b, tr("Shuffle · Right-click to choose a style"));
+                tooltip(ui.ctx, r.id, b, tip);
             }
         })
     }
@@ -791,7 +834,7 @@ impl Desk {
             self.maybe_start_song_drag(ui.ctx, r.id, || vec![t]);
         }
         ui.painter().fill(art, 8., Color::black(0.5 * h));
-        ui.painter().icon(art.center(), 20., Icon::ArrowsOut, WHITE.fade(h));
+        ui.painter().icon(art.center(), 20., Icon::ArrowsOut, css::ON_ART.fade(h));
         if r.clicked() && !self.v.expanded && ui.ctx.dragged::<library::DraggedSongs>().is_none() {
             self.expand_player()
         } else if r.secondary_clicked {
@@ -842,7 +885,9 @@ impl Desk {
     fn tool_label(&self, tool: BarTool) -> (Icon, &'static str) {
         match tool {
             BarTool::Full if self.v.fullscreen => (Icon::ArrowsOut, "Leave full screen"),
+            BarTool::Shuffle => (Self::shuffle_style_icon(self.shuffle_mode()), "Shuffle"),
             BarTool::Repeat if self.audio.repeat == RepeatMode::Track => (Icon::RepeatOne, "Repeat this song"),
+            BarTool::Like if !self.tool_active(tool) => (Icon::HeartOutline, "Liked"),
             _ => {
                 let (glyph, name, _) = tool.info();
                 (glyph, name)
@@ -857,6 +902,7 @@ impl Desk {
             BarTool::Like => self.audio.now_playing.as_ref().is_some_and(|t| self.saved(&t.uri)),
             BarTool::Canvas => self.extra.canvas,
             BarTool::Full => self.v.fullscreen,
+            BarTool::Lyrics => self.v.lyrics_open || self.v.pane == Pane::Lyrics,
             _ => tool.info().2 == Some(self.v.pane),
         }
     }
@@ -876,7 +922,8 @@ impl Desk {
                 BarTool::Repeat => self.cycle_repeat_active(),
                 BarTool::Like => {
                     if let Some(t) = self.audio.clone().now_playing.as_ref() {
-                        self.like(ctx, t);
+                        let button = Rect::from_center_size(ctx.pointer_or(ctx.screen.center()), Vec2::splat(34.));
+                        self.press_heart(ctx, t, button);
                     }
                 }
                 BarTool::Song => self.song_menu(ctx),
@@ -944,7 +991,31 @@ impl Desk {
         }
     }
     /// Opens `pane` in the inspector, or closes it when it is open already.
+    /// Lyrics can stay open alongside Queue (and other side panes) in both layouts.
     pub fn flip(&mut self, pane: Pane) {
+        if pane == Pane::Lyrics {
+            if css::spotify() {
+                let was_open = self.v.lyrics_open || self.v.pane == Pane::Lyrics;
+                self.v.lyrics_open = !was_open;
+                if self.v.pane == Pane::Lyrics {
+                    self.v.pane = Pane::None;
+                }
+            } else if self.v.lyrics_open {
+                self.v.lyrics_open = false;
+            } else if self.v.pane == Pane::Lyrics {
+                self.v.pane = Pane::None;
+            } else if self.v.pane != Pane::None {
+                self.v.lyrics_open = true;
+            } else {
+                self.v.pane = Pane::Lyrics;
+            }
+            return;
+        }
+        if !css::spotify() && self.v.pane == Pane::Lyrics && pane == Pane::Queue {
+            self.v.lyrics_open = true;
+            self.v.pane = Pane::Queue;
+            return;
+        }
         self.v.pane = if self.v.pane == pane { Pane::None } else { pane };
         match self.v.pane {
             Pane::Connect => self.connect.refresh(),
@@ -1056,7 +1127,7 @@ impl Desk {
             self.v.search_history_open = false;
             self.dj.open = false;
             self.dj.editing = false;
-            if self.v.pane == Pane::Lyrics {
+            if self.v.lyrics_open || self.v.pane == Pane::Lyrics {
                 self.show_mode(1)
             }
             self.v.pane = Pane::None;
@@ -1126,25 +1197,40 @@ impl Desk {
                 self.player.send(group.clear_command())
             }
         }
-        let b = if flat { Rect::default() } else { row(ui, 32.) };
+        let b = if flat { Rect::default() } else { row(ui, 28.) };
         if !flat && b.intersects(&ui.clip) {
+            let right_pad = 10.;
+            let clear = tr("Clear");
+            let clear_w = if can_edit {
+                ui.ctx.measure(clear, 12.5, Weight::Semibold).x + 1.
+            } else {
+                0.
+            };
             text(
                 ui,
-                sub(b, 4., 2., b.width() - 82., 26.),
+                sub(
+                    b,
+                    4.,
+                    0.,
+                    (b.width() - clear_w - right_pad - if can_edit { 14. } else { 4. }).max(10.),
+                    b.height(),
+                ),
                 label,
                 13.,
                 Weight::Semibold,
                 MUTED,
             );
             if can_edit
-                && pill(
+                && link_text_ex(
                     ui,
                     ("clear", id),
-                    sub(b, b.width() - 64., 0., 64., 28.),
-                    tr("Clear"),
-                    None,
-                    false,
+                    sub(b, b.width() - right_pad - clear_w, 0., clear_w, b.height()),
+                    clear,
+                    12.5,
+                    Weight::Semibold,
+                    MUTED,
                 )
+                .0
             {
                 self.player.send(group.clear_command())
             }
@@ -1160,6 +1246,7 @@ impl Desk {
                 return;
             }
             let t = &entry.item.track;
+            let is_smart = matches!(entry.item.source, UpcomingSource::SmartShuffle(_));
             let hovered = ui
                 .ctx
                 .input
@@ -1173,9 +1260,17 @@ impl Desk {
             }
             if flat {
                 let b = if can_edit { queue_row_body(b) } else { b };
-                return self.side_row(ui, b, &recent_item_from_track(t), t.explicit, h, false);
+                self.side_row(ui, b, &recent_item_from_track(t), t.explicit, h, false);
+                if is_smart {
+                    let badge = Rect::from_center_size(vec2(b.left() + 47.4, b.center().y + 18.6), Vec2::splat(16.));
+                    // A light panel shows the accent on its own color, not on black.
+                    let under = if css::light() { css::side().unwrap_or_else(spotify::panel_color) } else { Color::black(0.82) };
+                    ui.painter().fill(badge, Corner::Capsule, under);
+                    ui.painter().icon(badge.center(), 11., Icon::Sparkles, accent_color());
+                }
+                return;
             }
-            ui.painter().fill(b, 12., Color::white(0.085 * h));
+            ui.painter().fill(b, 12., tone(0.085 * h));
             self.cover(ui, sub(b, 4., 5., 38., 38.), &t.art, false, Icon::Music);
             text(
                 ui,
@@ -1189,11 +1284,14 @@ impl Desk {
                 Weight::Semibold,
                 WHITE,
             );
-            let artist_x = if t.explicit {
-                54. + explicit_badge(ui, sub(b, 54., 25., 14., 18.))
-            } else {
-                54.
-            };
+            let mut artist_x = 54.;
+            if is_smart {
+                ui.painter().icon(vec2(b.left() + artist_x + 6., b.top() + 34.), 12., Icon::Sparkles, accent_color());
+                artist_x += 16.;
+            }
+            if t.explicit {
+                artist_x += explicit_badge(ui, sub(b, artist_x, 25., 14., 18.));
+            }
             text(
                 ui,
                 sub(b, artist_x, 25., (b.width() - artist_x - 52.).max(10.), 18.),
@@ -1281,6 +1379,17 @@ impl Desk {
     }
     /// What comes next. The current track stays out, the player already shows it.
     pub fn queue(&mut self, ui: &mut Ui) {
+        let a = row(ui, 34.);
+        let mut tab = usize::from(self.v.queue_tab);
+        let labels = [tr("Next up"), tr("Recently played")];
+        ui.in_rect("queue-tabs", a, |ui| queue_tabs(ui, &mut tab, &labels, a.width()));
+        if tab != usize::from(self.v.queue_tab) {
+            self.v.queue_tab = tab as u8;
+            self.v.queue_tab_at = ui.ctx.time
+        }
+        if tab == 1 {
+            return self.played_view(ui);
+        }
         let drop_area = ui.available().intersect(ui.clip);
         let dragging_songs = ui.ctx.dragged::<library::DraggedSongs>().is_some();
         let drop_over = dragging_songs
@@ -1330,7 +1439,7 @@ impl Desk {
         for entry in entries {
             match entry.item.source {
                 UpcomingSource::UserQueue(_) => user.push(entry),
-                UpcomingSource::Context(_) => context.push(entry),
+                UpcomingSource::Context(_) | UpcomingSource::SmartShuffle(_) => context.push(entry),
                 UpcomingSource::Autoplay(_) => autoplay.push(entry),
             }
         }
@@ -1363,6 +1472,14 @@ impl Desk {
             ctx.toast(Some(Icon::Info), tr("The active device controls the queue."))
         }
     }
+}
+/// The queue's two tabs. Segments take the width of their label, and the whole
+/// control shrinks to fit when those labels are wider than the panel, as the
+/// Spanish "Reproducidos recientemente" is at the panel's usual widths.
+fn queue_tabs(ui: &mut Ui, tab: &mut usize, labels: &[&str], width: f32) -> Response {
+    let natural: f32 = labels.iter().map(|l| ui.ctx.measure(l, 12.8, Weight::Semibold).x + 36.).sum();
+    let scale = (width / natural.max(1.)).min(1.);
+    ui.add(Segmented::new(tab, labels).width(width).scale(scale).fit())
 }
 fn queue_remove_box(b: Rect) -> Rect {
     Rect::from_center_size(vec2(b.right() - 18., b.center().y), Vec2::splat(32.))
@@ -1536,5 +1653,48 @@ mod tests {
             Some("96 kbps".into())
         );
         assert_eq!(player_quality_line(None, ""), None);
+    }
+    #[test]
+    fn queue_tabs_fit_every_language_and_panel_width() {
+        let mut ctx = Context::new();
+        add_fonts(&mut ctx);
+        ctx.set_accessibility(true);
+        for lang in i18n::Language::ALL {
+            let labels = ["Next up", "Recently played"].map(|k| i18n::lookup(lang, k).unwrap_or(k));
+            for width in [248., 272., 608.] {
+                ctx.begin_frame(vec2(width, 34.), 1., 0., &[]);
+                let layer = ctx.layer(Id::new(("queue-tabs-test", width as u32)), Order::Content);
+                let mut ui = Ui::new(&mut ctx, layer, Id::new("tabs"), rect(0., 0., width, 34.));
+                let mut selected = 0;
+                queue_tabs(&mut ui, &mut selected, &labels, width);
+                ctx.end_frame();
+                let cells: Vec<_> = ctx
+                    .access_nodes()
+                    .iter()
+                    .filter(|n| n.role == rust_glass::accessibility::Role::Tab)
+                    .map(|n| (n.rect, n.label.clone()))
+                    .collect();
+                assert_eq!(cells.len(), 2, "{lang:?} at {width}: missing tabs");
+                let (first, second) = (cells[0].0, cells[1].0);
+                assert!(first.max.x <= second.min.x + 0.01, "{lang:?} at {width}: tabs overlap");
+                assert!(
+                    (second.max.x - first.min.x - width).abs() < 0.05,
+                    "{lang:?} at {width}: tabs do not fill the row"
+                );
+                let k = first.height() / 34.;
+                assert!(k <= 1.0, "{lang:?} at {width}: grew past its row");
+                for (cell, label) in [first, second].into_iter().zip(labels) {
+                    let text_w = ctx.measure(&label, 12.8 * k, Weight::Semibold).x;
+                    assert!(
+                        text_w + 4.0 <= cell.width(),
+                        "{lang:?} at {width}: {label:?} needs {text_w:.1} of {} px",
+                        cell.width()
+                    );
+                }
+                if lang == i18n::Language::Spanish && width < 300. {
+                    assert!(k < 0.95, "Spanish tabs did not shrink at {width}: {k}");
+                }
+            }
+        }
     }
 }

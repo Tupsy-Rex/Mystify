@@ -6,9 +6,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const DISK_BUDGET: u64 = 128 * 1024 * 1024;
+pub const DEFAULT_DISK_BUDGET: u64 = 128 * 1024 * 1024;
 const MAX_ENTRY: u64 = 16 * 1024 * 1024;
+static BUDGET: AtomicU64 = AtomicU64::new(DEFAULT_DISK_BUDGET);
 static WRITES: AtomicU64 = AtomicU64::new(0);
+
+pub fn set_budget(bytes: u64) {
+    BUDGET.store(bytes.max(1024 * 1024), Ordering::Relaxed);
+}
+
+pub fn prune_now() {
+    prune_at(&dir(), BUDGET.load(Ordering::Relaxed));
+}
 
 fn cache_root() -> PathBuf {
     if let Ok(p) = std::env::var("MYSTIFY_CACHE") {
@@ -56,7 +65,7 @@ fn store_at(dir: &Path, url: &str, bytes: &[u8], seq: u64, do_prune: bool) {
         return;
     }
     if do_prune {
-        prune_at(dir, DISK_BUDGET);
+        prune_at(dir, BUDGET.load(Ordering::Relaxed));
     }
 }
 
@@ -66,7 +75,7 @@ pub fn load(url: &str) -> Option<Vec<u8>> {
 
 pub fn store(url: &str, bytes: &[u8]) {
     let seq = WRITES.fetch_add(1, Ordering::Relaxed);
-    let prune_now = seq % 8 == 7;
+    let prune_now = seq % 64 == 63;
     store_at(&dir(), url, bytes, seq, prune_now);
 }
 

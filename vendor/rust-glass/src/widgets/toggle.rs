@@ -7,7 +7,9 @@ use crate::context::{Cursor, Response, Sense};
 use crate::geometry::{Rect, vec2};
 use crate::input::Key;
 use crate::material::Corner;
+use crate::icon::Icon;
 use crate::text::TextStyle;
+use crate::theme::Breeze;
 use crate::ui::{Ui, Widget};
 use crate::widgets::thumb::{load_thumb, store_thumb, thumb_glass, thumb_rect};
 
@@ -46,6 +48,7 @@ impl Widget for Toggle<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let k = self.scale;
         let flat = ui.ctx.theme.flat.is_some();
+        let breeze = ui.ctx.theme.breeze;
         let size = if flat { vec2(42.0, 24.0) } else { vec2(60.0, 27.0) } * k;
         let rest = if flat { vec2(20.0, 20.0) } else { vec2(36.0, 23.0) } * k;
         let lifted = vec2(52.0, 35.0) * k;
@@ -100,6 +103,24 @@ impl Widget for Toggle<'_> {
         let glass = thumb_glass(ui.ctx, thumb, &f, knob, k);
         let tc = ui.surface.text_color();
         let on_c = self.tint;
+        if let Some(b) = breeze {
+            let hover = ui.ctx.animate_bool(id.with("used"), r.hovered || r.focused, Tuning::SNAP);
+            // Breeze says yes and no with a check box.
+            let side = 20.0;
+            let area = Rect::from_center_size(vec2(track.max.x - side * 0.5, track.center().y), vec2(side, side))
+                .snap(ui.ctx.pixels_per_point);
+            let mut p = ui.painter();
+            if let Some(l) = &text {
+                p.text(vec2(rect.min.x, rect.center().y - l.size.y * 0.5), l, tc);
+            }
+            p.fill(area, Breeze::RADIUS, b.button.lerp(b.checked(), t));
+            p.stroke(area, Breeze::RADIUS, 1.0, b.frame(hover.max(t)));
+            if t > 0.01 {
+                p.icon(area.center(), 16.0 * t, Icon::Check, b.text.fade(t));
+            }
+            ui.focus_ring(id, area, Breeze::RADIUS);
+            return r;
+        }
         let mut p = ui.painter();
         if let Some(l) = &text {
             p.text(vec2(rect.min.x, rect.center().y - l.size.y * 0.5), l, tc);

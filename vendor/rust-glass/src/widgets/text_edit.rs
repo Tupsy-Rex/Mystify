@@ -396,7 +396,12 @@ impl Widget for TextEdit<'_> {
         let hov = ui.ctx.animate_bool(id.with("h"), r.hovered, Tuning::SNAP);
         let accent = ui.ctx.theme.accent;
         let mut s = ui.surface;
-        if ui.surface.is_glass() {
+        if let Some(b) = ui.ctx.theme.breeze {
+            let radius = crate::theme::Breeze::RADIUS;
+            let mut p = ui.painter();
+            p.fill(r.rect, radius, b.view);
+            p.stroke(r.rect, radius, 1.0, b.frame(f.max(hov)));
+        } else if ui.surface.is_glass() {
             let c = s.fill_color();
             ui.painter().fill(r.rect, corner, c.fade(1.0 + 0.4 * hov));
         } else {

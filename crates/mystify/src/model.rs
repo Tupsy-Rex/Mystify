@@ -3,6 +3,8 @@ pub use crate::i18n::Language;
 pub use mystify_core::spclient::AudioQuality;
 
 pub const LIKED: &str = COLLECTION_TRACKS_URI;
+/// Local playback context followed by the full URI of the credited artist.
+pub const LIKED_BY: &str = "mystify:liked:";
 pub const LOCAL: &str = "mystify:files";
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Route {
@@ -10,6 +12,8 @@ pub enum Route {
     Search(String),
     Library(String),
     Item(String, u64),
+    /// A view of Liked Songs, keyed by artist URI.
+    LikedBy(String),
     Recents(u64),
     /// Loaded for the home page, which shows them in a section.
     Releases,
@@ -44,7 +48,7 @@ impl Route {
     }
     /// Whether it shows a [`Page`] that has to be loaded. The others draw what the app knows.
     pub fn loads(&self) -> bool {
-        !matches!(self, Self::Settings | Self::Listening | Self::Discover | Self::Extensions(_))
+        !matches!(self, Self::Settings | Self::Listening | Self::Discover | Self::Extensions(_) | Self::LikedBy(_))
     }
     pub fn uri(&self) -> &str {
         match self {
@@ -54,7 +58,15 @@ impl Route {
         }
     }
     pub fn link(raw: &str) -> Option<Self> {
-        let raw = raw.trim();
+        let raw = found::list_of(raw.trim());
+        if raw.starts_with(moods::CONTEXT) {
+            return Some(Self::item(LIKED));
+        }
+        if let Some(artist) = raw.strip_prefix(LIKED_BY) {
+            let id = artist.strip_prefix("spotify:artist:")?;
+            return (!id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()))
+                .then(|| Self::LikedBy(artist.into()));
+        }
         let uri = if let Some(link) = raw.strip_prefix("https://open.spotify.com/") {
             let mut parts = link
                 .split(['?', '#'])
@@ -285,6 +297,30 @@ pub struct ArtworkPreview {
     pub gallery: bool,
     pub opened: f64,
     pub closing: Option<(f64, f32)>,
+    pub zoom: f32,
+    pub target_zoom: f32,
+    pub pan: Vec2,
+    pub tilt: Vec2,
+    pub dragging: bool,
+    pub drag_moved: bool,
+}
+impl ArtworkPreview {
+    pub fn new(art: ImageSet, source: Rect, round: bool, gallery: bool, opened: f64) -> Self {
+        Self {
+            art,
+            source,
+            round,
+            gallery,
+            opened,
+            closing: None,
+            zoom: 1.0,
+            target_zoom: 1.0,
+            pan: Vec2::ZERO,
+            tilt: Vec2::ZERO,
+            dragging: false,
+            drag_moved: false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -368,9 +404,19 @@ pub enum Skin {
     #[default]
     Glass,
     Spotify,
+    /// Laid out like the Spotify version, and drawn like an app of KDE Plasma.
+    Kde,
 }
 impl Skin {
-    pub const ALL: [(Self, &'static str); 2] = [(Self::Spotify, "Mystify"), (Self::Glass, "Liquid Glass")];
+    #[cfg(target_os = "linux")]
+    pub const ALL: [(Self, &'static str); 3] = [(Self::Spotify, crate::i18n::NAME), (Self::Glass, "Liquid Glass"), (Self::Kde, "KDE")];
+    #[cfg(not(target_os = "linux"))]
+    pub const ALL: [(Self, &'static str); 2] = [(Self::Spotify, crate::i18n::NAME), (Self::Glass, "Liquid Glass")];
+
+    /// Whether it has flat panels in place of glass.
+    pub fn flat(self) -> bool {
+        self != Self::Glass
+    }
 }
 /// How the line that is being sung lights up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -389,6 +435,10 @@ pub struct WindowBounds {
     pub width: f32,
     pub height: f32,
     pub maximized: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<i32>,
 }
 impl WindowBounds {
     pub fn sanitized(self) -> Option<Self> {
@@ -482,6 +532,25 @@ impl Graphics {
 }
 
 impl Extras {
+    pub const MAX_TRACK_OFFSET_MS: i32 = 30_000;
+
+    pub fn track_offset(&self, uri: &str) -> i32 {
+        self.track_offsets.get(uri).copied().unwrap_or(0)
+    }
+
+    pub fn effective_lyric_offset(&self, uri: &str) -> i64 {
+        self.offset as i64 + self.track_offset(uri) as i64
+    }
+
+    pub fn set_track_offset(&mut self, uri: &str, ms: i32) {
+        let clamped = ms.clamp(-Self::MAX_TRACK_OFFSET_MS, Self::MAX_TRACK_OFFSET_MS);
+        if clamped == 0 {
+            self.track_offsets.remove(uri);
+        } else {
+            self.track_offsets.insert(uri.to_owned(), clamped);
+        }
+    }
+
     pub fn percent(&self) -> u16 {
         // Original versions stored signed ten-percent steps. Leave that key readable.
         self.zoom_percent.unwrap_or_else(|| (100 + 10 * i16::from(self.zoom.clamp(-5, 20))) as u16)
@@ -681,11 +750,16 @@ pub struct Extras {
     pub no_normalize: bool,
     pub volume_level: VolumeLevel,
     pub no_gapless: bool,
+    /// A search in a playlist only filters the view, and the rest still plays.
+    pub search_plays_all: bool,
     pub crossfade: bool,
     /// 0 is the usual length, see [`Extras::crossfade_secs`].
     pub crossfade_length: u8,
     pub canvas: bool,
     pub reduce: bool,
+    /// The colors of the background drift while a song plays.
+    #[serde(default)]
+    pub moving_background: bool,
     /// The library is folded to covers.
     pub compact: bool,
     /// Auto-hide the left library sidebar and reveal it as an overlay when hovering the left edge.
@@ -700,6 +774,9 @@ pub struct Extras {
     /// Fraction of the stage width given to the Cover/Controls column when Lyrics are open. 0 is the default.
     #[serde(default)]
     pub stage_split: f32,
+    /// Optional subtle live audio frequency visualizer shown in Full-Screen Mode.
+    #[serde(default)]
+    pub stage_visualizer: bool,
     /// Legacy zoom in tens of percentage points relative to 100%.
     pub zoom: i8,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -717,8 +794,14 @@ pub struct Extras {
     /// Readability dim overlay strength (0..=85%) applied over the custom background image.
     #[serde(default = "default_bg_dim")]
     pub custom_background_dim: u8,
+    /// The window is glass over the desktop.
+    #[serde(default)]
+    pub desktop: desktop::Preferences,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_bounds: Option<WindowBounds>,
+    /// Preferred monitor identifier at startup (`None` = remember last window position).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_monitor: Option<String>,
     /// Version the listener dismissed from the sidebar update banner.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub dismissed_update: String,
@@ -735,6 +818,9 @@ pub struct Extras {
     /// Shortcuts that work in other windows too.
     #[serde(default)]
     pub hotkeys: bool,
+    #[cfg(target_os = "linux")]
+    #[serde(default)]
+    pub linux: linux::Preferences,
     pub no_connect: bool,
     /// Spotify is not told what is played here.
     pub no_history: bool,
@@ -746,6 +832,9 @@ pub struct Extras {
     #[serde(default = "normal_size")]
     pub lyric_size: usize,
     pub offset: i32,
+    /// Per-track lyric timing adjustments in milliseconds, keyed by track URI (added to global `offset`).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub track_offsets: HashMap<String, i32>,
     pub lyric_mode: LyricMode,
     /// Kana above kanji.
     #[serde(default)]
@@ -908,6 +997,7 @@ impl StripInertia {
 }
 #[derive(Default)]
 pub struct View {
+    pub last_tray: Option<(String, bool)>,
     pub everyday: everyday::View,
     pub device_profiles: device_profiles::Monitor,
     pub collection_tools: collection_tools::View,
@@ -952,14 +1042,19 @@ pub struct View {
     pub library_focus: bool,
     pub library_query: String,
     /// On-demand Ctrl+F filter inside a playlist (hidden until Ctrl+F is pressed).
+    pub moods: moods::Moods,
     pub playlist_find_open: bool,
     pub playlist_find_focus: bool,
     pub playlist_find_typing: bool,
     pub playlist_find_scroll_top: bool,
     pub playlist_find_query: String,
     pub playlist_find_matches: Option<(usize, usize)>,
+    pub playlist_refreshed: HashMap<Route, Instant>,
+    pub was_focused: bool,
     /// The button that the menu of sort orders and views grows from.
     pub library_sort: Rect,
+    /// The `⋯` button on the folded sidebar rail.
+    pub rail_more: Rect,
     /// The list that played last, and since when which ones did. Spotify learns that later.
     pub library_last: String,
     pub library_played: HashMap<String, String>,
@@ -997,6 +1092,10 @@ pub struct View {
     pub strip_inertia: Option<StripInertia>,
     /// The line of buttons in the head of a list, where the Spotify version puts its sort order.
     pub head_actions: Rect,
+    /// Full-page synced lyrics open independently of the right side panel (so Lyrics + Queue work together).
+    pub lyrics_open: bool,
+    /// Available displays (`(id, label)`) populated from the host window for Settings → General.
+    pub monitors: Vec<(String, String)>,
     /// What the sidebar showed last, and what fades out of it since `pane_at`.
     pub pane_seen: Option<Pane>,
     pub pane_prev: Option<Pane>,
@@ -1010,14 +1109,24 @@ pub struct View {
     pub readings: HashMap<String, Option<Arc<Vec<mystify_core::readings::LineReading>>>>,
     /// The song that went into the played ones last.
     pub played_last: String,
+    /// When the plays of the account were last asked for.
+    pub played_asked: Option<Instant>,
     /// The button the player menu grows from, also used by the expanded player.
     pub more: Rect,
     pub settings_find: settings::Find,
     pub settings_tab: settings::SettingsTab,
     pub all_themes: bool,
+    /// Whether covers were read with their blurred copies, for a theme that shows them.
+    pub backdrop: bool,
+    /// Whole themes are shown in Settings while none of them is chosen.
+    pub gallery: bool,
     pub color_dirty: bool,
     /// The sizes that the theme set in the last frame.
     pub theme_shape: [Option<f32>; 4],
+    /// The fonts a theme names, how many fonts there were, and what is used for them here.
+    pub theme_fonts: Option<([Option<String>; 2], usize, [Option<String>; 2])>,
+    /// The icon theme that is drawn, in the version that looks like KDE.
+    pub kde_icons: Option<String>,
     pub enlarged_art: Option<ArtworkPreview>,
     pub local_filter: String,
     pub pane: Pane,
@@ -1030,6 +1139,11 @@ pub struct View {
     pub menu_focus: bool,
     pub menu_exit: Option<menus::MenuExit>,
     pub submenu: Option<menus::Submenu>,
+    pub save_menu: Option<save_menu::SaveMenu>,
+    pub save_request: u64,
+    /// What is in the listener's playlists, as far as a heart has asked for it.
+    pub list_contents: HashMap<String, save_menu::Contents>,
+    pub queued_changes: Vec<changes::Change>,
     pub submenu_pos: Vec2,
     pub submenu_time: f64,
     pub right_targets: Vec<(Rect, menus::Menu)>,
@@ -1114,12 +1228,14 @@ pub struct View {
     pub connect_prefetched: String,
     pub connect_pending: Option<(String, f64)>,
     pub connect_volume: Option<RemoteVolume>,
+    pub casting: casting::Casting,
     pub connect_active: Option<connect::DeviceView>,
     pub connect_prev_active: Option<connect::DeviceView>,
     pub connect_switch_at: f64,
     /// Track export to a folder the listener can open in any player.
     pub export: Option<offline::ActiveExport>,
     pub export_queue: Vec<offline::ExportRequest>,
+    pub download_queue: Vec<offline::QueuedDownload>,
     pub export_seq: u64,
     pub pending_download_pick: Option<offline::ExportPick>,
     /// Track selection mode in the song table.
@@ -1397,7 +1513,7 @@ pub fn sidebar_index(route: &Route) -> Option<usize> {
     match route {
         Route::Search(_) => Some(0),
         Route::Home(_) => Some(1),
-        Route::Recents(_) => Some(2),
+        Route::Listening | Route::Recents(_) => Some(2),
         Route::Files => Some(3),
         Route::Library(_) => Some(4),
         Route::Extensions(_) => Some(5),
@@ -1546,9 +1662,9 @@ mod tests {
         assert_eq!(legacy.close_behavior, CloseBehavior::MinimizeToTray);
         assert!(!legacy.close_behavior_v2);
         assert_eq!(extras.window_bounds, None);
-        assert!(WindowBounds { width: 1200., height: 800., maximized: false }.sanitized().is_some());
-        assert!(WindowBounds { width: 100., height: 800., maximized: false }.sanitized().is_none());
-        assert!(WindowBounds { width: f32::NAN, height: 800., maximized: false }.sanitized().is_none());
+        assert!(WindowBounds { width: 1200., height: 800., maximized: false, x: Some(100), y: Some(50) }.sanitized().is_some());
+        assert!(WindowBounds { width: 100., height: 800., maximized: false, ..Default::default() }.sanitized().is_none());
+        assert!(WindowBounds { width: f32::NAN, height: 800., maximized: false, ..Default::default() }.sanitized().is_none());
         assert_eq!(extras.audio_quality, AudioQuality::Auto);
         assert_eq!(extras.artwork, ArtworkQuality::Default);
         assert_eq!(extras.language, None);

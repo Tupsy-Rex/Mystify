@@ -45,7 +45,7 @@ fn tool(ui: &mut Ui, key: impl Hash, a: Rect, i: Icon, label: &str, enabled: boo
     }
     let (r, h) = hit(ui, key, a, label);
     ui.painter().fill(a, Corner::Capsule, Color::white(0.1 * h));
-    ui.painter().icon(a.center(), 18., i, MUTED.lerp(WHITE, h));
+    ui.painter().icon(a.center(), 18., i, muted_color().lerp(text_color(), h));
     if r.hovered {
         tooltip(ui.ctx, r.id, a, label);
     }
@@ -121,7 +121,7 @@ impl Desk {
             &song.title
         };
         let l = clamp(ui, title, 13.5, Weight::Bold, w, 1);
-        ui.painter().text(vec2(x, cy - l.size.y * 0.5), &l, WHITE);
+        ui.painter().text(vec2(x, cy - l.size.y * 0.5), &l, text_color());
         let artists = i18n::label(&song.artist_names);
         if !artists.is_empty() && w - l.size.x > 16. {
             text(
@@ -199,7 +199,7 @@ impl Desk {
         let l = clamp(ui, title, 16., Weight::Bold, room, 1);
         let r = rect(x, a.top(), l.size.x, a.height());
         ui.painter()
-            .text(vec2(x, r.center().y - l.size.y * 0.5), &l, WHITE);
+            .text(vec2(x, r.center().y - l.size.y * 0.5), &l, text_color());
         if hit(ui, "mix-list", r, title).0.clicked() {
             e.expanded = false;
             self.go(Route::item(&e.list));

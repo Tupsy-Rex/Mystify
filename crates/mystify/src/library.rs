@@ -24,9 +24,9 @@ pub struct DraggedLibraryItem {
     pub art: ImageSet,
 }
 
-/// Only real Spotify tracks can be dropped into playlists or Liked Songs.
+/// Real Spotify tracks and local audio files can be dragged into playlists (or queue).
 pub fn can_drag_track(t: &Track) -> bool {
-    t.uri.starts_with("spotify:track:")
+    t.uri.starts_with("spotify:track:") || local_files::is_local_uri(&t.uri)
 }
 
 /// Whether a sidebar library item accepts dropped songs.
@@ -302,7 +302,7 @@ impl Desk {
     fn places(&self) -> [(Icon, &'static str, Route, bool); 3] {
         [
             (Icon::Home, "Home", Route::home(), matches!(self.route, Route::Home(_))),
-            (Icon::Clock, "Recents", Route::Recents(0), matches!(self.route, Route::Recents(_))),
+            (Icon::Clock, "History", Route::Listening, self.route == Route::Listening),
             (Icon::Folder, "Local files", Route::Files, self.route == Route::Files),
         ]
     }
@@ -389,8 +389,8 @@ impl Desk {
             let c = sub(b, n as f32 * (cell + 4.), 0., cell, 48.);
             let (r, h) = hit(ui, label, c, tr(label));
             let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP);
-            let color = muted_color().lerp(WHITE, h.max(t));
-            ui.painter().fill(c, 14., Color::white(0.13 * t + 0.07 * h * (1. - t)));
+            let color = muted_color().lerp(text_color(), h.max(t));
+            ui.painter().fill(c, 14., tone(0.13 * t + 0.07 * h * (1. - t)));
             ui.painter().icon(vec2(c.center().x, c.top() + 17.), 18., i, color);
             center(ui, sub(c, 0., 27., cell, 16.), tr(label), 12., Weight::Medium, color);
             if r.clicked() {
@@ -450,9 +450,9 @@ impl Desk {
         p.stroke(card, 12., 1., accent_color().fade(0.32 + 0.18 * h));
         p.icon(vec2(card.left() + 18., card.center().y), 16., Icon::Download, accent_color());
         if ch > 0.01 {
-            p.fill(close_rect, 8., Color::white(0.12 * ch));
+            p.fill(close_rect, 8., tone(0.12 * ch));
         }
-        p.icon(close_rect.center(), 13., Icon::Close, muted_color().lerp(WHITE, ch));
+        p.icon(close_rect.center(), 13., Icon::Close, muted_color().lerp(text_color(), ch));
         drop(p);
         text(
             ui,
@@ -497,6 +497,9 @@ impl Desk {
     pub fn sort_id() -> Id {
         Id::new("library-sort")
     }
+    pub fn rail_menu_id() -> Id {
+        Id::new("rail-more")
+    }
     pub fn sort_button(&mut self, ui: &mut Ui, a: Rect, label: &str) {
         self.v.library_sort = a;
         let on = ui.ctx.popup_open(Self::sort_id());
@@ -537,6 +540,109 @@ impl Desk {
                 self.save()
             }
         })
+    }
+    /// Secondary navigation and sidebar actions tucked behind `⋯` on the folded rail.
+    pub fn rail_menu(&mut self, ctx: &mut Context) {
+        let id = Self::rail_menu_id();
+        let anchor = std::mem::take(&mut self.v.rail_more);
+        if anchor.width() < 1. && ctx.popup_open(id) {
+            ctx.set_popup(id, false)
+        }
+        let at = Some(vec2(anchor.right() + 19., anchor.top()));
+        let interactive = ctx.popup_open(id);
+        let mut close = false;
+        rust_glass::widgets::popup::popup_at(ctx, id, anchor, at, 208., |ui| {
+            ui.enabled &= interactive;
+            if ui
+                .add(
+                    MenuItem::new(tr("Library"))
+                        .icon(Icon::Library)
+                        .checked(matches!(self.route, Route::Library(_))),
+                )
+                .clicked()
+            {
+                self.visit(Route::library());
+                close = true;
+            }
+            if ui
+                .add(
+                    MenuItem::new(tr("History"))
+                        .icon(Icon::Clock)
+                        .checked(self.route == Route::Listening),
+                )
+                .clicked()
+            {
+                self.visit(Route::Listening);
+                close = true;
+            }
+            if ui
+                .add(
+                    MenuItem::new(tr("Local files"))
+                        .icon(Icon::Folder)
+                        .checked(self.route == Route::Files),
+                )
+                .clicked()
+            {
+                self.visit(Route::Files);
+                close = true;
+            }
+            if ui
+                .add(
+                    MenuItem::new(tr("Extensions"))
+                        .icon(Icon::Layers)
+                        .checked(matches!(self.route, Route::Extensions(_))),
+                )
+                .clicked()
+            {
+                self.visit(Route::extensions());
+                close = true;
+            }
+            if self.dj_access == Some(true)
+                && ui
+                    .add(
+                        MenuItem::new(tr("DJ X"))
+                            .icon(Icon::Sparkles)
+                            .checked(self.dj.open),
+                    )
+                    .clicked()
+            {
+                self.open_dj();
+                close = true;
+            }
+            let sep = row(ui, 9.);
+            ui.painter().fill(
+                sub(sep, 10., 4., (sep.width() - 20.).max(1.), 1.),
+                0.5,
+                tone(0.10),
+            );
+            if !self.v.library_stuck
+                && ui
+                    .add(MenuItem::new(tr("Open library")).icon(Icon::Sidebar))
+                    .clicked()
+            {
+                self.fold_library(false);
+                close = true;
+            }
+            let pin_label = if self.extra.auto_hide_sidebar {
+                tr("Pin sidebar")
+            } else {
+                tr("Auto-hide sidebar")
+            };
+            if ui
+                .add(
+                    MenuItem::new(pin_label)
+                        .icon(Icon::Pin)
+                        .checked(self.extra.auto_hide_sidebar),
+                )
+                .clicked()
+            {
+                self.toggle_auto_hide_sidebar();
+                close = true;
+            }
+        });
+        if close {
+            ctx.set_popup(id, false);
+        }
     }
     /// Filters for the kinds the library has, in as many lines as they need. Returns their height.
     pub fn kinds(&mut self, ui: &mut Ui, a: Rect) -> f32 {
@@ -724,7 +830,11 @@ impl Desk {
                 vec2(224., 42.),
             );
         }
-        let dragging_songs = ui.ctx.dragged::<DraggedSongs>().is_some() && can_accept_song_drop(i);
+        let dragging_songs = ui.ctx.dragged::<DraggedSongs>().is_some_and(|d| {
+            can_accept_song_drop(i)
+                && (i.kind != LibraryKind::LikedSongs
+                    || d.tracks.iter().any(|t| !local_files::is_local_uri(&t.uri)))
+        });
         let dragged_lib = ui.ctx.dragged::<DraggedLibraryItem>();
         let can_drop_lib = dragged_lib
             .as_ref()
@@ -744,9 +854,11 @@ impl Desk {
             ui.painter().fill(c, radius, accent_color().fade(0.26));
             ui.painter().stroke(c, radius, 1.5, accent_color().fade(0.85));
         } else if dragging_songs {
-            ui.painter().fill(c, radius, accent_color().fade(0.08).lerp(Color::white(0.14), t));
+            ui.painter().fill(c, radius, accent_color().fade(0.08).lerp(tone(0.14), t));
+        } else if css::kde() {
+            tool_button(&mut ui.painter(), c, h, t, 0.)
         } else {
-            ui.painter().fill(c, radius, Color::white(0.14 * t + 0.07 * h * (1. - t)));
+            ui.painter().fill(c, radius, tone(0.14 * t + 0.07 * h * (1. - t)));
         }
         if drop_over_lib && !into_folder {
             let after = ui.ctx.input.pointer.is_some_and(|p| p.y >= c.center().y);
@@ -780,7 +892,7 @@ impl Desk {
                 }
             }
         }
-        let color = if plays { accent_color() } else { WHITE };
+        let color = if plays { accent_color() } else { text_color() };
         let line = item_line(i);
         match shape {
             Shape::Cover(z) => {
@@ -866,52 +978,61 @@ impl Desk {
     /// The library folded to covers. A press on its edge opens it again.
     pub fn rail(&mut self, ui: &mut Ui, history: bool) {
         let a = ui.available();
-        let all = (Icon::Library, "Library", Route::library(), matches!(self.route, Route::Library(_)));
-        let ext = (Icon::Layers, "Extensions", Route::extensions(), matches!(self.route, Route::Extensions(_)));
-        let places = self.places().into_iter().chain([all, ext]);
-        let mut y = 16.;
+        let mut y = 12.;
         self.me(ui, sub(a, a.width() * 0.5 - 15., y, 30., 30.));
         if history {
-            self.history_buttons(ui, sub(a, a.width() * 0.5 - 28., y + 34., 56., 30.));
-            y += 70.;
+            self.history_buttons(ui, sub(a, a.width() * 0.5 - 28., y + 34., 56., 28.));
+            y += 66.;
         } else {
-            y += 42.;
+            y += 38.;
         }
-        for (n, (i, label, route, on)) in places.enumerate() {
-            let b = sub(a, a.width() * 0.5 - 22., y + n as f32 * 36., 44., 34.);
-            let (r, h) = hit(ui, label, b, tr(label));
-            let t = ui.ctx.animate_bool(r.id.with("on"), on, Tuning::SNAP);
-            ui.painter().fill(b, 12., Color::white(0.14 * t + 0.07 * h * (1. - t)));
-            ui.painter().icon(b.center(), 19., i, muted_color().lerp(WHITE, h.max(t)));
-            if r.hovered {
-                beside(ui, r.id, b, tr(label))
-            }
-            if r.clicked() {
-                self.visit(route)
-            }
+        let home_on = matches!(self.route, Route::Home(_));
+        let home = sub(a, a.width() * 0.5 - 22., y, 44., 32.);
+        let (r, h) = hit(ui, "Home", home, tr("Home"));
+        let t = ui.ctx.animate_bool(r.id.with("on"), home_on, Tuning::SNAP);
+        ui.painter().fill(home, 12., tone(0.14 * t + 0.07 * h * (1. - t)));
+        ui.painter().icon(home.center(), 19., Icon::Home, muted_color().lerp(text_color(), h.max(t)));
+        if r.hovered {
+            beside(ui, r.id, home, tr("Home"))
         }
-        y += 180.;
-        let tip = if self.extra.auto_hide_sidebar {
-            tr("Pin sidebar")
-        } else {
-            tr("Auto-hide sidebar")
-        };
-        if icon(
-            ui,
-            "auto-hide-sidebar",
-            sub(a, a.width() * 0.5 - 17., y + 2., 34., 34.),
-            Icon::Pin,
-            tip,
-            self.extra.auto_hide_sidebar,
-        ) {
-            self.toggle_auto_hide_sidebar();
+        if r.clicked() {
+            self.visit(Route::home())
+        }
+        y += 36.;
+
+        let more = sub(a, a.width() * 0.5 - 22., y, 44., 32.);
+        self.v.rail_more = more;
+        let menu_open = ui.ctx.popup_open(Self::rail_menu_id());
+        let more_on = menu_open
+            || matches!(
+                self.route,
+                Route::Library(_) | Route::Listening | Route::Files | Route::Extensions(_)
+            );
+        let (mr, mh) = hit(ui, "rail-more-btn", more, tr("More"));
+        let mt = ui.ctx.animate_bool(mr.id.with("on"), more_on, Tuning::SNAP);
+        ui.painter().fill(more, 12., tone(0.14 * mt + 0.07 * mh * (1. - mt)));
+        ui.painter().icon(
+            more.center(),
+            19.,
+            Icon::Ellipsis,
+            muted_color().lerp(text_color(), mh.max(mt)),
+        );
+        if mr.hovered && !menu_open {
+            beside(ui, mr.id, more, tr("More"))
+        }
+        if mr.clicked() {
+            ui.ctx.toggle_popup(Self::rail_menu_id())
         }
         y += 38.;
-        self.dj_button(sub(a, a.width() * 0.5 - 17., y + 2., 34., 34.));
-        if self.dj_access == Some(true) {
-            y += 40.
-        }
-        self.items(ui, Rect { min: vec2(a.left(), a.top() + y + 8.), max: a.max }, true)
+
+        ui.painter().fill(
+            rect(a.center().x - 13., a.top() + y, 26., 1.),
+            0.5,
+            tone(0.10),
+        );
+        y += 6.;
+        self.dj_button(rect(-99., -99., 32., 32.));
+        self.items(ui, Rect { min: vec2(a.left(), a.top() + y), max: a.max }, true)
     }
     /// The library as covers, for people who search by eye. It follows the filters of the column.
     pub fn library_page(&mut self, ui: &mut Ui, route: &Route) {
@@ -958,7 +1079,7 @@ impl Desk {
             let (r, h) = hit(ui, ("tile", &i.uri), b, title);
             self.v.right_targets.push((b, Menu::library_item(i)));
             folder_art(ui, sub(b, 0., 0., z, z));
-            text(ui, sub(b, 1., z + 7., z - 2., 21.), title, 14.5, Weight::Semibold, WHITE.lerp(accent_color(), h));
+            text(ui, sub(b, 1., z + 7., z - 2., 21.), title, 14.5, Weight::Semibold, text_color().lerp(accent_color(), h));
             text(ui, sub(b, 1., z + 27., z - 2., 19.), &item_line(i), 13., Weight::Regular, MUTED);
             if r.clicked() {
                 self.go(Route::Library(i.uri.clone()))
@@ -968,7 +1089,9 @@ impl Desk {
         }
     }
     pub fn current(&self, u: &str) -> bool {
-        self.audio.now_playing.as_ref().is_some_and(|t| t.uri == u)
+        self.audio.now_playing.as_ref().is_some_and(|t| {
+            t.uri == u || (local_files::is_local_uri(u) && local_files::same_track_uri(u, t))
+        })
     }
     pub fn playing(&self, u: &str) -> bool {
         self.audio.is_playing() && (self.current(u) || self.audio.is_context_active(u))
@@ -1064,6 +1187,11 @@ impl Desk {
             return;
         }
         if item.kind == LibraryKind::LikedSongs {
+            tracks.retain(|t| !local_files::is_local_uri(&t.uri));
+            if tracks.is_empty() {
+                ctx.toast(Some(Icon::Info), tr("Local files can only be added to playlists"));
+                return;
+            }
             tracks.retain(|t| !self.saved(&t.uri));
             if tracks.is_empty() {
                 ctx.toast(Some(Icon::Info), tr("Already in Liked Songs"));
@@ -1079,7 +1207,7 @@ impl Desk {
             return;
         }
         let route = Route::item(&item.uri);
-        let existing: HashSet<String> = self
+        let existing: Vec<String> = self
             .pages
             .get(&route)
             .and_then(|p| match p.as_ref() {
@@ -1089,7 +1217,7 @@ impl Desk {
             .unwrap_or_default();
         if tracks.len() == 1 {
             let track = tracks.into_iter().next().unwrap();
-            if existing.contains(&track.uri) {
+            if existing.iter().any(|u| local_files::same_track_uri(u, &track)) {
                 self.popup(
                     ctx,
                     Menu::PlaylistAdd(item.clone(), Box::new(track), menus::AddCheck::Duplicate),
@@ -1103,7 +1231,7 @@ impl Desk {
             return;
         }
         if !existing.is_empty() {
-            tracks.retain(|t| !existing.contains(&t.uri));
+            tracks.retain(|t| !existing.iter().any(|u| local_files::same_track_uri(u, t)));
         }
         if tracks.is_empty() {
             ctx.toast(Some(Icon::Info), tr("Already in playlist"));
@@ -1212,7 +1340,7 @@ impl Desk {
 
     fn track_selection_bar(&mut self, ui: &mut Ui, list: &Rows) {
         let a = row(ui, 44.);
-        ui.painter().fill(a, 8., Color::white(0.06));
+        ui.painter().fill(a, 8., tone(0.06));
         let tracks = self.selected_tracks_in(list);
         let count = self.v.selected_tracks.len();
         let label = if count == 0 {
@@ -1222,7 +1350,7 @@ impl Desk {
         };
         let room = (a.width() - 340.).max(110.);
         let l = clamp(ui, &label, 13.5, Weight::Semibold, room, 1);
-        ui.painter().text(vec2(a.left() + 14., a.center().y - l.size.y * 0.5), &l, WHITE);
+        ui.painter().text(vec2(a.left() + 14., a.center().y - l.size.y * 0.5), &l, text_color());
         let can = !tracks.is_empty();
         let mut x = a.right() - 8.;
         let cancel_w = 32.;
@@ -1269,23 +1397,28 @@ impl Desk {
         let (w, h) = (ui.available_width(), self.look.row);
         let ts = list.tracks;
         let len = list.order.map_or(ts.len(), |o| o.len().min(ts.len()));
+        // Artist likes share the backing collection, but only the matching songs inform the columns.
+        let sample = || (0..30).map_while(|i| ts.get(match playback {
+            Some(order) => *order.get(i)?,
+            None => i,
+        }));
         let has_album = !list.uri.starts_with("spotify:album:")
-            && ts.iter().take(30).any(|t| t.album.as_ref().is_some_and(|a| !a.name.is_empty()));
+            && sample().any(|t| t.album.as_ref().is_some_and(|a| !a.name.is_empty()));
         let mix = self.mixes(list.uri);
         if mix {
             self.want_tempos(list.uri, ts.len(), ts.iter().map(|t| t.uri.as_str()))
         }
-        let has_plays = !mix && ts.iter().take(30).any(|t| t.playcount.is_some());
+        let has_plays = !mix && sample().any(|t| t.playcount.is_some());
         let flat = css::spotify();
         if self.v.selecting && canonical_uri(list.uri) == self.v.selection_uri {
             self.track_selection_bar(ui, &list);
         }
         let choosing = self.v.selecting && canonical_uri(list.uri) == self.v.selection_uri;
-        let liked_page = list.uri == LIKED || list.uri == LIKED_SONGS_URI || self.route.uri() == LIKED;
-        let has_added = liked_page || ts.iter().take(30).any(|t| !t.added_at.is_empty());
+        let liked_page = list.uri == LIKED || list.uri == LIKED_SONGS_URI || self.route.uri() == LIKED || list.uri.starts_with(LIKED_BY);
+        let has_added = liked_page || sample().any(|t| !t.added_at.is_empty());
         let can_reorder = list.own.is_some()
             && self.playlist_sort_for(list.uri, liked_page).key == PlaylistSort::Custom
-            && !(self.v.playlist_find_open && !self.v.playlist_find_query.trim().is_empty());
+            && self.list_query().is_none();
         let text_x = if list.art { 46. + h } else { 46. };
         let cols = compute_track_columns(
             w,
@@ -1308,7 +1441,7 @@ impl Desk {
             let a = sub(a, 0., 0., w, if flat { 32. } else { 26. });
             if flat {
                 center(ui, sub(a, 0., 0., 42., 26.), "#", size, Weight::Regular, MUTED);
-                ui.painter().fill(sub(a, 0., 31., w, 1.), 0., Color::white(0.1))
+                ui.painter().fill(sub(a, 0., 31., w, 1.), 0., tone(0.1))
             }
             text(ui, sub(a, if flat { 46. } else { text_x }, 0., cols.title_w.min(120.), 26.), tr("Title"), size, Weight::Medium, MUTED);
             if cols.tempo_w > 0. {
@@ -1332,6 +1465,12 @@ impl Desk {
                 }
             }
         }
+        let found = playback.and_then(|_| self.found_context(list.name, list.uri));
+        // A search shows what it plays.
+        let (label, context, playback) = match &found {
+            Some((name, context)) => (name.as_str(), context.as_str(), list.order),
+            None => (list.name, list.uri, playback),
+        };
         let n = list.limit.min(len);
         // Between two songs there is their transition.
         let step = h + if mix { mixer::GAP } else { 0. };
@@ -1397,11 +1536,16 @@ impl Desk {
             let on = available && self.current(&t.uri);
             let pickable = offline::can_download(t);
             let picked = choosing && pickable && self.v.selected_tracks.contains(&t.uri);
+            match css::active().parts.get(css::Part::Lists) {
+                1 => ui.painter().fill(rect(b.left(), b.bottom() - 1., b.width(), 1.), 0., muted_color().fade(0.18)),
+                2 if i % 2 == 0 => ui.painter().fill(b, if flat { 4. } else { h * 0.24 }, text_color().fade(0.045)),
+                _ => (),
+            }
             if flat {
-                let base = Color::white(0.1 * play_hover);
+                let base = tone(0.1 * play_hover);
                 ui.painter().fill(b, 4., base.lerp(accent_color().fade(0.2), if picked { 1. } else { 0. }));
             } else {
-                let base = Color::white(0.075 * play_hover).lerp(accent_color().fade(0.13), if on { 1. } else { 0. });
+                let base = tone(0.075 * play_hover).lerp(accent_color().fade(0.13), if on { 1. } else { 0. });
                 ui.painter().fill(b, h * 0.24, base.lerp(accent_color().fade(0.16), if picked { 1. } else { 0. }));
             }
             self.highlight_song(ui, t, i, b);
@@ -1416,11 +1560,11 @@ impl Desk {
                     ui.painter().icon(c, 19., Icon::CheckCircle, accent_color());
                 } else {
                     let ring = Rect::from_center_size(c, Vec2::splat(18.));
-                    ui.painter().stroke(ring, Corner::Capsule, 1.6, WHITE.fade(0.4 + 0.35 * hover));
+                    ui.painter().stroke(ring, Corner::Capsule, 1.6, text_color().fade(0.4 + 0.35 * hover));
                 }
             } else if play_hover > 0.01 {
-                let glyph = if self.audio.is_playing() && self.is_here(list.uri, t, i) { Icon::Pause } else { Icon::Play };
-                ui.painter().icon(index.center(), 15., glyph, WHITE.fade(play_hover));
+                let glyph = if self.audio.is_playing() && self.is_here(context, t, i) { Icon::Pause } else { Icon::Play };
+                ui.painter().icon(index.center(), 15., glyph, text_color().fade(play_hover));
             }
             if on && play_hover < 0.99 && !(choosing && pickable) {
                 let old = ui.opacity;
@@ -1431,14 +1575,14 @@ impl Desk {
                 center(ui, index, &(i + 1).to_string(), if flat { 14.5 } else { 13. }, Weight::Regular, muted_color().fade(1. - play_hover));
             }
             if list.art {
-                let z = if flat { 40. } else { h - 10. };
+                let z = if flat { (h - 6.).min(40.) } else { h - 10. };
                 self.cover(ui, sub(b, if flat { 46. } else { 42. }, (b.height() - z) * 0.5, z, z), &t.art, false, Icon::Music);
             }
             let artists = !t.artist_names.is_empty();
             let y = b.height() * 0.5;
             let title = sub(b, text_x, if artists { y - 20. } else { y - 11. }, cols.title_w, 22.);
             let (size, weight) = if flat { (14.5, Weight::Regular) } else { (14.5, Weight::Semibold) };
-            let title_color = if !available { MUTED } else if on { accent_color() } else { WHITE };
+            let title_color = if !available { MUTED } else if on { accent_color() } else { text_color() };
             text(ui, title, name, size, weight, title_color);
             let mut on_artist = false;
             if artists {
@@ -1533,7 +1677,7 @@ impl Desk {
                     } else {
                         ts
                     };
-                    self.play_index(list.name, list.uri, play_ts, start, ui.ctx.time)
+                    self.play_index(label, context, play_ts, start, ui.ctx.time)
                 }
             }
         }
@@ -1552,9 +1696,9 @@ impl Desk {
         for (i, path) in folders.iter().enumerate() {
             let a = row(ui, 36.);
             let (_, h) = hit(ui, ("folder", i), a, path);
-            ui.painter().fill(a, 10., Color::white(0.05 * h));
+            ui.painter().fill(a, 10., tone(0.05 * h));
             ui.painter().icon(vec2(a.left() + 14., a.center().y), 17., Icon::Folder, muted_color());
-            text(ui, sub(a, 34., 0., a.width() - 76., 36.), path, 14., Weight::Regular, muted_color().lerp(WHITE, h));
+            text(ui, sub(a, 34., 0., a.width() - 76., 36.), path, 14., Weight::Regular, muted_color().lerp(text_color(), h));
             if !self.v.scanning && icon(ui, ("remove", i), sub(a, a.width() - 34., 1., 34., 34.), Icon::Close, tr("Remove folder"), false) {
                 self.forget_folder(path)
             }
@@ -1630,16 +1774,25 @@ impl Desk {
     /// A line with a control of width `size` at its end. A label without enough room wraps.
     pub fn setting_with(&self, ui: &mut Ui, label: &str, size: f32) -> Rect {
         let w = ui.available_width();
-        let l = ui.layout_text(label, &TextStyle::new(15.).weight(Weight::Medium).wrap(w - size - 35.));
+        let weight = if css::kde() { Weight::Regular } else { Weight::Medium };
+        let l = ui.layout_text(label, &TextStyle::new(15.).weight(weight).wrap(w - size - 35.));
+        let top = ui.max_rect.top();
         let a = row(ui, (l.size.y + 24.).max(48.).round());
         let mut p = ui.painter();
         let theme = css::active();
-        let bg = theme.surface_bg.unwrap_or_else(|| Color::white(0.052));
-        let border = theme.surface_border.unwrap_or_else(|| Color::white(0.07));
+        let bg = theme.surface_bg.unwrap_or_else(|| tone(0.052));
+        let border = theme.surface_border.unwrap_or_else(|| tone(0.07));
         let fg = theme.text.unwrap_or(WHITE);
         let radius = theme.card_radius.unwrap_or(12.);
-        p.fill(a, radius, bg.fade(theme.surface_opacity.unwrap_or(1.0)));
-        p.stroke(a, radius, 1., border);
+        if css::kde() {
+            // Rows of a card in KDE have no frames of their own, only a line in between.
+            if a.top() - top > 4. {
+                p.fill(rect(a.left(), a.top() - 5., a.width(), 1.), 0., Color::white(0.09));
+            }
+        } else {
+            p.fill(a, radius, bg.fade(theme.surface_opacity.unwrap_or(1.0)));
+            p.stroke(a, radius, 1., border);
+        }
         p.text(vec2(a.left() + 15., (a.center().y - l.size.y * 0.5).round()), &l, fg);
         self.v.settings_find.mark(ui, a, label);
         sub(a, w - size - 14., (a.height() * 0.5 - 17.).round(), size, 34.)
@@ -1650,7 +1803,7 @@ impl Desk {
     /// For labels that are not unique.
     pub fn keyed_switch(&self, ui: &mut Ui, key: &str, label: &str, mut value: bool) -> bool {
         let a = self.setting_with(ui, label, 52.);
-        let r = ui.in_rect(key, sub(a, 0., 3., 52., 32.), |ui| ui.add(Toggle::new(&mut value).scale(0.86).tint(accent_color())));
+        let r = ui.in_rect(key, sub(a, if css::kde() { 52. - 42. * 0.86 } else { 0. }, 3., 52., 32.), |ui| ui.add(Toggle::new(&mut value).scale(0.86).tint(accent_color())));
         ui.ctx.access_label(r.id, label);
         r.changed()
     }

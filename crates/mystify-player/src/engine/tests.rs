@@ -254,3 +254,38 @@ fn select_upcoming_autoplay_track() {
     assert_eq!(q.next_track(true).unwrap().title, "z");
     assert_eq!(q.previous_track().unwrap().title, "y");
 }
+
+#[test]
+fn shuffle_does_not_readd_played_tracks_on_queue_pick_or_same_playlist_pick() {
+    let mut q = QueueModel::new();
+    q.set_shuffle(true);
+    let tracks: Vec<Track> = (0..6).map(|i| track(&i.to_string())).collect();
+    q.set_context("PL".into(), "spotify:playlist:1".into(), tracks.clone(), 0);
+    // Advance two tracks so 3 tracks have been played and 3 remain.
+    assert!(q.next_track(true).is_some());
+    assert!(q.next_track(true).is_some());
+    assert_eq!(q.upcoming(20).len(), 3);
+
+    // Selecting the 2nd upcoming track in the queue advances without re-adding played songs.
+    assert!(q.select_upcoming(1).is_some());
+    assert_eq!(q.upcoming(20).len(), 1);
+
+    // Picking an unplayed track in the same playlist keeps already-played tracks out of the queue.
+    let remaining_idx: usize = q.upcoming(20)[0].track.title.parse().unwrap();
+    q.set_context("PL".into(), "spotify:playlist:1".into(), tracks, remaining_idx);
+    assert_eq!(q.upcoming(20).len(), 0);
+}
+
+#[test]
+fn shuffle_with_repeat_context_does_not_duplicate_upcoming_playlist() {
+    let mut q = QueueModel::new();
+    q.set_shuffle(true);
+    q.repeat = RepeatMode::Context;
+    let tracks: Vec<Track> = (0..5).map(|i| track(&i.to_string())).collect();
+    q.set_context("PL".into(), "spotify:playlist:repeat".into(), tracks, 0);
+    // Repeat-context wraps once (5 total items, never 9 duplicated items).
+    let up = q.upcoming(20);
+    assert_eq!(up.len(), 5);
+    assert!(q.next_track(true).is_some());
+    assert_eq!(q.upcoming(20).len(), 5);
+}

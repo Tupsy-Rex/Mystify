@@ -30,7 +30,9 @@ impl Desk {
                 self.v.submenu = None;
                 ctx.set_focus(None);
                 if item.kind == LibraryKind::LikedSongs {
-                    if !self.saved(&track.uri) {
+                    if local_files::is_local_uri(&track.uri) {
+                        ctx.toast(Some(Icon::Info), tr("Local files can only be added to playlists"));
+                    } else if !self.saved(&track.uri) {
                         self.like(ctx, &track);
                     } else {
                         ctx.toast(Some(Icon::Info), tr("Already in Liked Songs"));
@@ -104,7 +106,7 @@ impl Desk {
                 if self.remote_target().is_some() {
                     ctx.toast(Some(Icon::Info), tr("Shuffle style applies on this computer."));
                 } else if !self.audio.shuffle {
-                    ctx.toast(Some(Icon::Shuffle), tr("Style saved. Click Shuffle to turn it on."));
+                    ctx.toast(Some(Self::shuffle_style_icon(mode)), tr("Style saved. Click Shuffle to turn it on."));
                 }
             }
             Do::Snooze(days) => {
@@ -257,7 +259,7 @@ impl Desk {
                 ctx.request_repaint_after(Duration::from_millis(400));
                 return;
             }
-            Some(Page::List(l)) => check_add(l, &track.uri),
+            Some(Page::List(l)) => check_add(l, track),
             _ => AddCheck::Incomplete,
         };
         if result == AddCheck::Ready {

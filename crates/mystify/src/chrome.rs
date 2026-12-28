@@ -7,11 +7,26 @@ const STRIP: f32 = 36.;
 const CONTROLS: f32 = 105.;
 pub const OWN_FRAME: bool = !cfg!(target_os = "macos");
 
+/// Whether the desktop draws the title bar, as it does for its own apps.
+static FRAMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// KDE is asked for its title bar when `wanted`. Others may not have one to offer. Returns whether
+/// there is one.
+pub fn set_framed(wanted: bool) -> bool {
+    let on = wanted && cfg!(target_os = "linux") && std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|d| d == "KDE"));
+    FRAMED.store(on, std::sync::atomic::Ordering::Relaxed);
+    on
+}
+fn framed() -> bool {
+    FRAMED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 #[cfg(any(windows, target_os = "macos"))]
 use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 #[cfg(windows)]
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+    Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST},
     UI::{
         HiDpi::GetDpiForWindow,
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
@@ -53,7 +68,7 @@ static ZOOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(10
 /// draws itself. macOS lays its title bar over the page instead, equally tall at any zoom.
 #[cfg(not(target_os = "macos"))]
 pub fn top_inset(own: f32) -> f32 {
-    own
+    if framed() { 0. } else { own }
 }
 #[cfg(target_os = "macos")]
 pub fn top_inset(_own: f32) -> f32 {
@@ -159,6 +174,34 @@ unsafe extern "system" fn test_frame(
 ) -> LRESULT {
     if msg == WM_NCDESTROY {
         let _ = RemoveWindowSubclass(hwnd, Some(test_frame), id);
+    }
+    if msg == WM_DPICHANGED && lp.0 != 0 {
+        let was_zoomed = IsZoomed(hwnd).as_bool();
+        let suggested = *(lp.0 as *const RECT);
+        let res = DefSubclassProc(hwnd, msg, wp, lp);
+        if was_zoomed && IsZoomed(hwnd).as_bool() {
+            let mon = MonitorFromRect(&suggested, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(mon, &mut mi).as_bool() {
+                let work = mi.rcWork;
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    work.left,
+                    work.top,
+                    work.right - work.left,
+                    work.bottom - work.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+        }
+        return res;
+    }
+    if msg == WM_WINDOWPOSCHANGING {
+        desktop::before_move(hwnd, &*(lp.0 as *const WINDOWPOS));
     }
     if msg == WM_NCHITTEST {
         let mut r = RECT::default();
@@ -318,7 +361,7 @@ pub fn strip(ctx: &mut Context, maximized: bool, native: bool) -> Option<Action>
     text(
         &mut ui,
         rect(24., 7., 100., 26.),
-        "Mystify",
+        crate::i18n::NAME,
         13.,
         Weight::Bold,
         text_color(),
@@ -416,7 +459,7 @@ pub fn controls(ctx: &mut Context, w: &Window) {
         let zoom = ctx.pixels_per_point / w.scale_factor() as f32;
         ZOOM.store((zoom * 100.).round() as u32, std::sync::atomic::Ordering::Relaxed);
     }
-    if !OWN_FRAME || w.fullscreen().is_some() {
+    if !OWN_FRAME || framed() || w.fullscreen().is_some() {
         return;
     }
     let Some(action) = strip(ctx, w.is_maximized(), cfg!(windows)) else {

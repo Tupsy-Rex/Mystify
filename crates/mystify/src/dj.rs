@@ -11,6 +11,13 @@ const MINT: Color = Color::hex(0x19e68c);
 const ICE: Color = Color::hex(0xd2e6ff);
 const BLUE: Color = Color::hex(0x2860ba);
 const DEEP: Color = Color::hex(0x153f82);
+/// The chat lies on blue. In KDE it is a popup like any other, in the colors of the desktop.
+fn ice() -> Color {
+    if css::kde() { WHITE } else { ICE }
+}
+fn mint() -> Color {
+    if css::kde() { accent_color() } else { MINT }
+}
 const PICK: &str = "Let DJ pick";
 const SEND_TIME: f64 = 0.48;
 const SUGGESTIONS: &[&str] = &[
@@ -43,6 +50,7 @@ enum Feed {
 pub struct PanelState {
     pub open: bool,
     pub editing: bool,
+    opened_this_frame: bool,
     pub anchor: Rect,
     pub bounds: Rect,
     draft: String,
@@ -70,6 +78,7 @@ impl Default for PanelState {
         Self {
             open: false,
             editing: false,
+            opened_this_frame: false,
             anchor: Rect::default(),
             bounds: Rect::default(),
             draft: String::new(),
@@ -100,6 +109,17 @@ impl PanelState {
     }
     pub(crate) fn waiting(&self) -> bool {
         matches!(self.applying, Some((_, None))) || self.job.as_ref().is_some_and(|j| !j.append)
+    }
+    pub(crate) fn should_dismiss(&mut self, ctx: &Context) -> bool {
+        if std::mem::take(&mut self.opened_this_frame) {
+            return false;
+        }
+        self.open
+            && ctx.input.released
+            && ctx
+                .input
+                .pointer
+                .is_some_and(|p| !self.bounds.contains(p) && !self.anchor.contains(p))
     }
     pub fn cancel(&mut self) {
         if self.feed == Feed::Thinking {
@@ -664,6 +684,7 @@ impl Desk {
     }
     pub fn open_dj(&mut self) {
         self.dj.open = true;
+        self.dj.opened_this_frame = true;
         self.v.search_history_open = false;
         self.v.menu = None;
     }
@@ -681,6 +702,7 @@ impl Desk {
     fn dj_close(&mut self) {
         self.dj.open = false;
         self.dj.editing = false;
+        self.dj.opened_this_frame = false;
     }
     pub fn dj_escape(&mut self, ctx: &mut Context) {
         self.dj_close();
@@ -782,6 +804,7 @@ impl Desk {
         .clamp(margin, (screen.bottom() - margin - h).max(margin));
         let target = rect(x, y, w, h);
         let (a, radius, fuse) = liquid_panel(home, target, above, t);
+        let radius = if css::kde() { rust_glass::Breeze::RADIUS } else { radius };
         let spread = smoothstep(0.24, 0.94, t);
         if self.dj.open {
             self.dj.bounds = a;
@@ -800,18 +823,29 @@ impl Desk {
         ctx.prepare_glass(id, &mut glass, false);
         let mut ui = Ui::new(ctx, layer, id, a);
         ui.surface = Surface::Glass { dark: 1. };
-        ui.painter().glass(&glass);
+        // The logo is a circle of its own. In KDE a control behind it would be a framed square.
+        if !css::kde() {
+            ui.painter().glass(&glass);
+        }
         if flat && t > 0.001 {
             // Flat surfaces cannot fuse, so paint the panel as one rounded shape.
             // Otherwise its 8 px glass corner peeks out behind the larger gradient.
             ui.opacity = panel_fade;
-            ui.painter().gradient(
-                a,
-                radius,
-                BLUE,
-                Color::hex(0x1e4f9b),
-                vec2(0.24, 1.),
-            );
+            if let Some(kde) = css::breeze() {
+                let popup = css::active().popup.unwrap_or(kde.button);
+                let mut p = ui.painter();
+                p.shadow(a.translate(vec2(0., 4.)), radius, 22., Color::black(0.4));
+                p.fill(a, radius, popup);
+                p.stroke(a, radius, 1., kde.border);
+            } else {
+                ui.painter().gradient(
+                    a,
+                    radius,
+                    BLUE,
+                    Color::hex(0x1e4f9b),
+                    vec2(0.24, 1.),
+                );
+            }
             ui.opacity = 1.;
         }
         let speaking = speaks;
@@ -884,7 +918,7 @@ impl Desk {
             let toggle = ui.in_rect("auto", sub(row, 121., 4.5, 51., 27.), |ui| {
                 ui.add(
                     Toggle::new(&mut self.extra.skip_dj_speech)
-                        .tint(MINT)
+                        .tint(mint())
                         .scale(0.85),
                 )
             });
@@ -1107,7 +1141,7 @@ impl Desk {
                 (card.center().y - layout.size.y / 2.).round(),
             ),
             &layout,
-            ICE,
+            ice(),
         );
         if r.clicked() && !self.dj.waiting() {
             self.dj_load(ui.ctx, false, Some(raw.into()))
@@ -1120,11 +1154,13 @@ impl Desk {
             && !busy
             && ui.ctx.input.key(Key::Enter)
             && ui.ctx.input.preedit.is_none();
-        ui.painter().fill(a, Corner::Capsule, DEEP.fade(0.96));
+        if !css::kde() {
+            ui.painter().fill(a, Corner::Capsule, DEEP.fade(0.96));
+        }
         let height = ui.ctx.theme.control_height;
         let field = sub(a, 7., (a.height() - height) * 0.5, a.width() - 61., height);
         let accent = ui.ctx.theme.accent;
-        ui.ctx.theme.accent = MINT;
+        ui.ctx.theme.accent = mint();
         let r = ui.in_rect("prompt", field, |ui| {
             ui.add(
                 TextEdit::new(&mut self.dj.draft)
@@ -1147,10 +1183,10 @@ impl Desk {
         let (r, h) = hit(ui, "action", button, label);
         let d = press(ui, &r);
         let b = button.expand((h - 2. * d) * t);
+        let corner = if css::kde() { Corner::Radius(rust_glass::Breeze::RADIUS) } else { Corner::Capsule };
         if busy {
-            ui.painter().fill(b, Corner::Capsule, Color::white(0.15));
-            ui.painter()
-                .stroke(b, Corner::Capsule, 1., Color::white(0.16));
+            ui.painter().fill(b, corner, Color::white(0.15));
+            ui.painter().stroke(b, corner, 1., Color::white(0.16));
             let c = b.center();
             let spin = if ui.ctx.theme.reduce_motion {
                 0.
@@ -1160,10 +1196,16 @@ impl Desk {
             ui.painter()
                 .arc(c, 9.5, 2.4, 0., TAU, Color::white(0.16), Color::white(0.16));
             ui.painter()
-                .arc(c, 9.5, 2.4, spin, 1.85, MINT, Color::hex(0xc1e7ff));
+                .arc(c, 9.5, 2.4, spin, 1.85, mint(), if css::kde() { mint() } else { Color::hex(0xc1e7ff) });
+        } else if let Some(kde) = css::breeze() {
+            let face = kde.button.lerp(kde.highlight, 0.35 * t);
+            let mut p = ui.painter();
+            p.fill(b, corner, face);
+            p.stroke(b, corner, 1., kde.frame(t.max(h * t)));
+            p.icon(b.center(), 20., Icon::ArrowUp, WHITE.fade(0.5 + 0.5 * t));
         } else {
             ui.painter()
-                .fill(b, Corner::Capsule, Color::white(0.18).lerp(MINT, t));
+                .fill(b, corner, Color::white(0.18).lerp(MINT, t));
             ui.painter().icon(
                 b.center(),
                 21. + h * t,
@@ -1180,13 +1222,7 @@ impl Desk {
     /// Closes the panel when a click lands outside it. The click that hit a
     /// player control is allowed to complete first.
     pub fn dj_dismiss(&mut self, ctx: &mut Context) {
-        if self.dj.open
-            && ctx.input.released
-            && ctx
-                .input
-                .pointer
-                .is_some_and(|p| !self.dj.bounds.contains(p) && !self.dj.anchor.contains(p))
-        {
+        if self.dj.should_dismiss(ctx) {
             self.dj_close()
         }
     }
@@ -1276,7 +1312,7 @@ fn draw_prompt(ui: &mut Ui, area: Rect, s: &str, origin: Vec2, t: f32, alpha: f3
         s,
         15.,
         Weight::Medium,
-        WHITE,
+        css::ON_ART,
     );
     ui.clip = clip;
     ui.opacity = base;
@@ -1318,4 +1354,30 @@ pub fn artwork(ui: &mut Ui, a: Rect, audio: &PlayerState) {
         )
     };
     mark::logo(ui, a.center(), size * 0.74, time, level);
+}
+
+#[cfg(test)]
+mod dismiss_tests {
+    use super::*;
+
+    #[test]
+    fn dj_opened_from_outside_click_survives_same_frame_dismiss() {
+        let mut dj = PanelState::default();
+        let mut ctx = Context::new();
+        dj.anchor = rect(1000., 14., 36., 36.);
+        dj.bounds = rect(700., 58., 452., 380.);
+        ctx.input.released = true;
+        ctx.input.pointer = Some(vec2(120., 300.));
+
+        dj.open = true;
+        dj.opened_this_frame = true;
+        assert!(
+            !dj.should_dismiss(&ctx),
+            "same-frame release from library click must not close DJ"
+        );
+        assert!(
+            dj.should_dismiss(&ctx),
+            "subsequent outside release must close DJ"
+        );
+    }
 }

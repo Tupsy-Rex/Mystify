@@ -97,10 +97,16 @@ impl Desk {
         } else if self.dj.open {
             self.dj_escape(ctx);
         } else if ctx.close_popups() {
+        } else if self.v.stage.eq_open && self.v.expanded {
+            self.v.stage.eq_open = false;
+            ctx.set_focus(None)
+        } else if self.v.collection_tools.lyrics.offset_open {
+            self.v.collection_tools.lyrics.offset_open = false;
+            ctx.set_focus(None)
         } else if self.v.search_history_open {
             self.v.search_history_open = false;
             ctx.set_focus(None)
-        } else if self.v.collection_tools.lyrics.open && (self.v.expanded || self.v.pane == Pane::Lyrics) {
+        } else if self.v.collection_tools.lyrics.open && (self.v.expanded || self.v.lyrics_open || self.v.pane == Pane::Lyrics) {
             self.v.collection_tools.lyrics = Default::default();
             ctx.set_focus(None)
         } else if self.v.playlist_find_typing {
@@ -119,6 +125,8 @@ impl Desk {
             self.v.fullscreen = false
         } else if self.v.pane != Pane::None {
             self.v.pane = Pane::None
+        } else if self.v.lyrics_open {
+            self.v.lyrics_open = false
         } else if self.v.expanded {
             self.v.expanded = false
         } else if self.v.library_search {
@@ -216,6 +224,12 @@ impl Desk {
             ctx.close_popups();
             self.history_forward();
             return;
+        }
+        if !editing && ctx.input.text.contains("--") {
+            let text = ctx.input.text.clone();
+            if self.paste_theme(ctx, &text) {
+                return;
+            }
         }
         if self.route == Route::Settings && self.v.playlist_find_typing && ctx.input.take_key(Key::Enter) {
             self.v.settings_find.next(ctx.input.modifiers.shift);
@@ -343,6 +357,9 @@ impl Desk {
         if show_news {
             ctx.set_focus(None);
         } else if self.v.menu.is_none() {
+            if self.v.save_menu.is_some() && ctx.input.take_key(Key::Escape) {
+                self.close_save_menu(ctx);
+            }
             self.keys(ctx);
         }
         self.v.editing = false;
@@ -376,12 +393,21 @@ impl Desk {
                 Some(Page::User(p)) if !p.image.sources.is_empty() => Some(&p.image),
                 _ => None,
             });
+        let moving = if css::spotify() { css::active().parts.get(css::Part::Backdrop) == 2 } else { self.extra.moving_background };
+        let motion = if !moving {
+            WallpaperMotion::Off
+        } else if self.audio.is_playing() {
+            WallpaperMotion::Playing
+        } else {
+            WallpaperMotion::Paused
+        };
         self.art.wallpaper(
             ctx,
             wall.filter(|_| !self.extra.plain),
             g,
             hint.or(color).unwrap_or(0x9a60ac),
             self.look.light,
+            motion,
         );
     }
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
@@ -395,15 +421,22 @@ impl Desk {
         self.look.apply(ctx);
         self.extra.graphics.apply(ctx, self.extra.eco, self.extra.reduce);
         css::apply_to_context(ctx, ACCENT);
+        let desktop = self.desktop_background(ctx, true);
         if css::spotify() {
             let all = ctx.screen;
-            ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
-            if let Some((art, dim)) = self.background_picture() {
-                self.art.custom_wallpaper(ctx, &self.jobs, &art, dim);
+            if !desktop {
+                ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
+                if let Some((art, dim)) = self.background_picture() {
+                    self.art.custom_wallpaper(ctx, &self.jobs, &art, dim);
+                } else if self.cover_backdrop() {
+                    self.backdrop(ctx, g);
+                }
             }
             self.spotify_layout(ctx)
         } else {
-            if let Some((art, dim)) = self.background_picture() {
+            if desktop {
+                // It is painted already.
+            } else if let Some((art, dim)) = self.background_picture() {
                 let all = ctx.screen;
                 ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::hex(0x141419)));
                 if !self.art.custom_wallpaper(ctx, &self.jobs, &art, dim)
@@ -546,8 +579,25 @@ impl Desk {
             if list_find { list_find_rect } else { Rect::default() },
             if auto_hide && hover_t > 0.05 { shelf } else { Rect::default() },
         ];
-        self.content(ctx, page, (1. - expand * 2.).max(0.), (inset, bar_h + gap + 20.), (28., 72.), lang_alpha, lang_slide);
-        self.v.page_targets = self.v.right_targets.len();
+        let glass_lyrics = self.v.lyrics_open && expand < 0.5;
+        if let (true, Some(song)) = (glass_lyrics, self.audio.now_playing.clone()) {
+            let lyrics_box = Rect {
+                min: vec2(page.left(), inset),
+                max: vec2(page.right(), (bar.top() - 12.).max(inset + 120.)),
+            };
+            region(ctx, "glass-lyrics-page", lyrics_box, |ui| {
+                ui.opacity = (1. - expand * 2.).max(0.) * lang_alpha;
+                let pad = if lyrics_box.width() < 700. { 16. } else { 44. };
+                self.verse(ui, lyrics_box.shrink2(vec2(pad, 8.)), &song, self.audio.position_ms, lyrics_box.width() >= 640.);
+                if icon(ui, "close-glass-lyrics", sub(lyrics_box, lyrics_box.width() - 40., 4., 36., 36.), Icon::Close, tr("Close panel"), false) {
+                    self.v.lyrics_open = false;
+                }
+            });
+            self.v.page_targets = self.v.right_targets.len();
+        } else {
+            self.content(ctx, page, (1. - expand * 2.).max(0.), (inset, bar_h + gap + 20.), (28., 72.), lang_alpha, lang_slide);
+            self.v.page_targets = self.v.right_targets.len();
+        }
         if auto_hide {
             if hover_t > 0.005 {
                 let overlay_mat = Material { dark_range: (0.06, 0.22), ..ctx.theme.thick };
@@ -595,6 +645,7 @@ impl Desk {
         self.playlist_find_bar(ctx, list_find_rect, list_find, lang_alpha);
         self.recent_searches(ctx);
         self.library_menu(ctx);
+        self.rail_menu(ctx);
         self.more_menu(ctx, if expand > 0.5 { f32::MAX } else { bar_w })
     }
     /// Folds the library where the window has no room for it. `most` is what it may take while no
@@ -662,6 +713,7 @@ impl Desk {
         let force_open = self.v.library_search
             || self.v.library_typing
             || ctx.popup_open(Self::sort_id())
+            || ctx.popup_open(Self::rail_menu_id())
             || ctx.dragged::<library::DraggedSongs>().is_some()
             || ctx.dragged::<library::DraggedLibraryItem>().is_some();
         let hold_if_open = self.v.menu.is_some() || ctx.input.down;
@@ -691,7 +743,7 @@ impl Desk {
         let layer = ctx.layer(Id::new("library-peek"), Order::Bar);
         let mid_y = (top + bottom) * 0.5;
         let pill = Rect::from_center_size(vec2(5.5, mid_y), vec2(3., 56.));
-        ctx.painter(layer, ctx.screen).fill(pill, Corner::Capsule, Color::white(0.24 * hidden));
+        ctx.painter(layer, ctx.screen).fill(pill, Corner::Capsule, tone(0.24 * hidden));
     }
     /// The drag handle between the page and the right side panel.
     pub fn inspector_edge(&mut self, ctx: &mut Context, panel: Rect, r: Option<Response>, room: f32) {
@@ -703,7 +755,7 @@ impl Desk {
         let mut ui = Ui::new(ctx, layer, r.id, a);
         let t = ui.ctx.animate_bool(r.id.with("hover"), r.hovered || r.held, Tuning::SNAP);
         let line = Rect::from_center_size(vec2(panel.left() - gap * 0.5, a.center().y), vec2(3., (a.height() - 2. * self.look.radius).max(24.)));
-        ui.painter().fill(line, Corner::Capsule, Color::white(0.32 * t));
+        ui.painter().fill(line, Corner::Capsule, tone(0.32 * t));
         ui.focus_ring(r.id, line, 5.);
         if let Some(n) = ui.access(r.id, rust_glass::accessibility::Role::Slider, a) {
             let max = room.min(INSPECTOR_MAX).max(INSPECTOR_MIN);
@@ -718,6 +770,10 @@ impl Desk {
     }
     /// Resizes the library while its edge is held, or with the arrow keys. A press without a drag
     /// opens a folded one.
+    /// Whether the theme puts the library on the right. One that hides itself comes from the left edge.
+    pub fn library_on_right(&self) -> bool {
+        css::spotify() && css::active().parts.get(css::Part::Library) == 1 && !self.extra.auto_hide_sidebar
+    }
     fn pull_library(&mut self, ctx: &mut Context, room: f32) -> Response {
         let id = Id::new("library-edge");
         let layer = ctx.layer(id, Order::Bar);
@@ -730,17 +786,18 @@ impl Desk {
         if r.pressed {
             self.v.library_pull = now
         } else if r.held && r.delta.x != 0. {
-            self.v.library_pull += r.delta.x;
+            self.v.library_pull += if self.library_on_right() { -r.delta.x } else { r.delta.x };
             to = Some(self.v.library_pull)
         } else if r.released && folded {
             unfold = (self.v.library_pull - RAIL).abs() < 4.
         }
-        if r.focused && folded && (ctx.input.take_key(Key::Right) || ctx.input.take_key(Key::Enter)) {
+        let (wider, narrower) = if self.library_on_right() { (Key::Left, Key::Right) } else { (Key::Right, Key::Left) };
+        if r.focused && folded && (ctx.input.take_key(wider) || ctx.input.take_key(Key::Enter)) {
             unfold = true
         } else if r.focused && !folded {
-            if ctx.input.take_key(Key::Right) {
+            if ctx.input.take_key(wider) {
                 to = Some(now + 20.)
-            } else if ctx.input.take_key(Key::Left) {
+            } else if ctx.input.take_key(narrower) {
                 // A step below the narrowest is as far as the covers.
                 to = Some(if now > SHELF_MIN { (now - 20.).max(SHELF_MIN) } else { RAIL })
             }
@@ -763,14 +820,15 @@ impl Desk {
     /// The gap between the library and the page. It shows a line while it can be dragged.
     pub fn library_edge(&mut self, ctx: &mut Context, shelf: Rect, r: Option<Response>, room: f32) {
         let gap = self.look.gap;
-        let a = rect(shelf.right() - 4., shelf.top(), gap + 4., shelf.height());
+        let on_right = self.library_on_right();
+        let a = rect(if on_right { shelf.left() - gap } else { shelf.right() - 4. }, shelf.top(), gap + 4., shelf.height());
         self.v.library_edge = if r.is_some() { a } else { Rect::default() };
         let Some(r) = r else { return };
         let layer = ctx.layer(r.id, Order::Bar);
         let mut ui = Ui::new(ctx, layer, r.id, a);
         let t = ui.ctx.animate_bool(r.id.with("hover"), r.hovered || r.held, Tuning::SNAP);
-        let line = Rect::from_center_size(vec2(shelf.right() + gap * 0.5, a.center().y), vec2(3., a.height() - 2. * self.look.radius));
-        ui.painter().fill(line, Corner::Capsule, Color::white(0.32 * t));
+        let line = Rect::from_center_size(vec2(if on_right { shelf.left() - gap * 0.5 } else { shelf.right() + gap * 0.5 }, a.center().y), vec2(3., a.height() - 2. * self.look.radius));
+        ui.painter().fill(line, Corner::Capsule, tone(0.32 * t));
         ui.focus_ring(r.id, line, 5.);
         if let Some(p) = r.pointer.filter(|_| r.hovered && self.v.rail) {
             beside(&mut ui, r.id, Rect::from_center_size(vec2(line.right(), p.y), Vec2::ZERO), tr("Open library"))
@@ -783,6 +841,7 @@ impl Desk {
     /// Menus, dialogs and the DJ, above whatever the layout has drawn.
     fn overlays(&mut self, ctx: &mut Context, show_news: bool) {
         self.dj_panel(ctx);
+        self.save_menu(ctx);
         self.menu(ctx);
         self.credits_modal(ctx);
         self.artist_modal(ctx);
@@ -1180,7 +1239,7 @@ impl Desk {
                         let (r, _) = hit(ui, ("recent", &item.uri), b, title);
                         let inside = ui.ctx.input.pointer.is_some_and(|p| b.contains(p) && ui.clip.contains(p));
                         let h = ui.ctx.animate_bool(r.id.with("inside"), inside, Tuning::SNAP);
-                        ui.painter().fill(b, 12., Color::white(0.08 * h));
+                        ui.painter().fill(b, 12., tone(0.08 * h));
                         let person = item.uri.starts_with("spotify:user:");
                         let round = item.kind == EntityKind::Artist || person || item.uri.starts_with("spotify:author:");
                         let art = sub(b, 6., 6., 40., 40.);
@@ -1226,7 +1285,7 @@ impl Desk {
         for (i, ic, label, on) in [(0., Icon::ChevronLeft, "Back", !self.v.past.is_empty()), (1., Icon::ChevronRight, "Forward", !self.v.forward.is_empty())] {
             let b = sub(a, i * w, 0., w, a.height());
             if !on {
-                ui.painter().icon(b.center(), 19., ic, Color::white(0.26))
+                ui.painter().icon(b.center(), 19., ic, tone(0.26))
             } else if icon(ui, label, b, ic, tr(label), false) {
                 if i == 0. { self.history_back() } else { self.history_forward() }
             }
@@ -1241,7 +1300,7 @@ impl Desk {
         };
         self.cover(ui, a, &art, true, Icon::User);
         let on = self.route == Route::Settings;
-        ui.painter().stroke(a.expand(2.), Corner::Capsule, 1.5, Color::white(h * 0.8).lerp(accent_color(), on as u8 as f32));
+        ui.painter().stroke(a.expand(2.), Corner::Capsule, 1.5, tone(h * 0.8).lerp(accent_color(), on as u8 as f32));
         if r.hovered && self.v.rail {
             beside(ui, r.id, a, tr("Profile and settings"))
         } else if r.hovered {

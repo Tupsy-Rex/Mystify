@@ -132,8 +132,12 @@ pub enum AddCheck {
     Ready,
 }
 
-fn check_add(list: &PlaylistPage, uri: &str) -> AddCheck {
-    if list.tracks.iter().any(|t| t.uri == uri) {
+fn check_add(list: &PlaylistPage, track: &Track) -> AddCheck {
+    if list
+        .tracks
+        .iter()
+        .any(|t| local_files::same_track_uri(&t.uri, track))
+    {
         AddCheck::Duplicate
     } else if list.total_tracks > list.tracks.len() as u64 {
         AddCheck::Incomplete
@@ -149,10 +153,32 @@ fn duplicate_check_does_not_assume_an_incomplete_playlist_is_safe() {
         total_tracks: 2,
         ..Default::default()
     };
-    assert_eq!(check_add(&list, "a"), AddCheck::Duplicate);
-    assert_eq!(check_add(&list, "b"), AddCheck::Incomplete);
+    let track = |uri: &str| Track { uri: uri.into(), ..Default::default() };
+    assert_eq!(check_add(&list, &track("a")), AddCheck::Duplicate);
+    assert_eq!(check_add(&list, &track("b")), AddCheck::Incomplete);
     list.total_tracks = 1;
-    assert_eq!(check_add(&list, "b"), AddCheck::Ready);
+    assert_eq!(check_add(&list, &track("b")), AddCheck::Ready);
+
+    let local_list = PlaylistPage {
+        tracks: vec![Track {
+            uri: "spotify:local:Daft+Punk:RAM:Instant+Crush:337".into(),
+            ..Default::default()
+        }],
+        total_tracks: 1,
+        ..Default::default()
+    };
+    let mystify_local = Track {
+        uri: "spotify:local:Daft%20Punk:RAM:Instant%20Crush:337400".into(),
+        title: "Instant Crush".into(),
+        artist_names: "Daft Punk".into(),
+        album: Some(AlbumRef {
+            uri: String::new(),
+            name: "RAM".into(),
+        }),
+        duration_ms: 337_400,
+        ..Default::default()
+    };
+    assert_eq!(check_add(&local_list, &mystify_local), AddCheck::Duplicate);
 }
 
 pub struct PickState {
@@ -184,7 +210,7 @@ pub enum Submenu {
     Sleep,
     Snooze,
     Artists(Vec<ArtistRef>),
-    Pick(PickState),
+    Pick(Box<PickState>),
 }
 
 #[derive(Clone)]
@@ -392,8 +418,16 @@ impl Desk {
     }
 
     /// Dialogs sit in the middle of the window, menus where they were opened.
-    fn menu_area(&self, ctx: &Context, m: &Menu, entries: &[Entry]) -> Rect {
-        let size = Self::menu_size(ctx, m, entries);
+    fn menu_area(&self, ctx: &mut Context, m: &Menu, entries: &[Entry]) -> Rect {
+        let mut size = Self::menu_size(ctx, m, entries);
+        if matches!(m, ShuffleStyle) {
+            // "Smart shuffle" and what it does need more than the usual width in many languages.
+            for e in entries {
+                let hint = e.hint.as_deref().map_or(0., |h| ctx.measure(h, 12.5, Weight::Medium).x);
+                let needed = ctx.measure(&e.label, 14.5, Weight::Medium).x + hint + 74. + MENU_PAD * 2.;
+                size.x = size.x.max(needed.min(ctx.screen.width() - 24.)).ceil();
+            }
+        }
         if m.is_dialog() || matches!(m, Logout) {
             Rect::from_center_size(ctx.screen.center(), size)
         } else {
@@ -595,7 +629,7 @@ impl Desk {
                     SubKind::Sleep => Submenu::Sleep,
                     SubKind::Snooze => Submenu::Snooze,
                     SubKind::Artists(a) => Submenu::Artists(a),
-                    SubKind::Pick(t) => Submenu::Pick(PickState::new(*t)),
+                    SubKind::Pick(t) => Submenu::Pick(Box::new(PickState::new(*t))),
                 };
                 let size = self.submenu_size(ctx, &sub);
                 self.v.submenu_pos = Self::submenu_pos(ctx, anchor, size);
@@ -698,7 +732,7 @@ fn menu_rows(ui: &mut Ui, entries: Vec<Entry>) -> Rows {
                 ui.painter().fill(
                     rect(sp.left() + 11., sp.center().y, sp.width() - 22., 1.),
                     0.,
-                    Color::white(0.09),
+                    tone(0.09),
                 );
             }
             let b = row(ui, ROW_H);
@@ -712,16 +746,16 @@ fn menu_rows(ui: &mut Ui, entries: Vec<Entry>) -> Rows {
             let icon_color = if danger || entry.icon == Icon::Heart {
                 PINK
             } else {
-                MUTED.lerp(WHITE, hv)
+                muted_color().lerp(text_color(), hv)
             };
             let text_color = if danger {
                 PINK
             } else {
-                WHITE.lerp(MUTED, 0.08 * (1. - hv))
+                ui_kit::text_color().lerp(muted_color(), 0.08 * (1. - hv))
             };
             let mut p = ui.painter();
-            p.fill(item, 12., Color::white(0.105 * hv));
-            p.stroke(item, 12., 1., Color::white(0.075 * hv));
+            p.fill(item, 12., tone(0.105 * hv));
+            p.stroke(item, 12., 1., tone(0.075 * hv));
             p.icon(
                 vec2(item.left() + 20., item.center().y),
                 18.,
@@ -735,7 +769,7 @@ fn menu_rows(ui: &mut Ui, entries: Vec<Entry>) -> Rows {
                     vec2(item.right() - 17., item.center().y),
                     15.,
                     Icon::ChevronRight,
-                    MUTED.lerp(WHITE, hv),
+                    muted_color().lerp(ui_kit::text_color(), hv),
                 );
                 label_right -= 22.;
             }
@@ -752,7 +786,7 @@ fn menu_rows(ui: &mut Ui, entries: Vec<Entry>) -> Rows {
                     hint,
                     12.5,
                     Weight::Medium,
-                    FAINT.lerp(MUTED, hv),
+                    faint_color().lerp(muted_color(), hv),
                 );
                 label_right -= tw + 10.;
             }

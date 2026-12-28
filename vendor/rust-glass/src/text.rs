@@ -7,9 +7,11 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use cosmic_text::{
-    Align as CtAlign, Attrs, Buffer, CacheKey, CacheKeyFlags, Family, FontSystem, Metrics, Shaping,
+    Align as CtAlign, Attrs, AttrsList, Buffer, CacheKey, CacheKeyFlags, Family, FontSystem, Metrics, Shaping,
     SwashCache, SwashContent, Weight as CtWeight, Wrap, fontdb,
 };
+
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::geometry::{Vec2, vec2};
 use crate::icon::Icon;
@@ -17,7 +19,7 @@ use crate::icon::Icon;
 pub(crate) const ATLAS_SIZE: u32 = 2048;
 /// The glyph atlas grows to this size before it is ever cleared.
 pub(crate) const MAX_ATLAS_SIZE: u32 = 4096;
-pub(crate) const SPRITE_ATLAS_SIZE: u32 = 1024;
+pub(crate) const SPRITE_ATLAS_SIZE: u32 = 512;
 
 /// Font weight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -287,6 +289,11 @@ pub struct TextEngine {
     pub sans: String,
     /// Family name of the display font for big titles (falls back to `sans`).
     pub title: String,
+    /// Family that draws the characters `sans` lacks, for fonts that keep some
+    /// scripts in a family of their own. Empty for none.
+    pub sans_companion: String,
+    /// The same for `title`.
+    pub title_companion: String,
     /// Family name of the monospace font.
     pub mono: String,
     frame: u64,
@@ -300,6 +307,11 @@ pub struct TextEngine {
     grown: bool,
     pending_system: Option<std::sync::mpsc::Receiver<(fontdb::Database, String, String)>>,
     added_fonts: Vec<Vec<u8>>,
+    /// Icons drawn in another way than the built in ones.
+    icons: Option<crate::icon::IconSource>,
+    /// Draws small medium and semibold text as regular, as some desktops only know regular and
+    /// bold. Call [`Self::add_font`] after a change, which forgets text laid out before.
+    pub regular: bool,
 }
 
 impl Default for TextEngine {
@@ -364,6 +376,8 @@ impl TextEngine {
             uploads: Vec::new(),
             title: sans.clone(),
             sans,
+            sans_companion: String::new(),
+            title_companion: String::new(),
             mono,
             frame: 0,
             full: false,
@@ -375,6 +389,8 @@ impl TextEngine {
             grown: false,
             pending_system,
             added_fonts: Vec::new(),
+            icons: None,
+            regular: false,
         }
     }
 
@@ -385,10 +401,13 @@ impl TextEngine {
     }
 
     /// Starts immediately without blocking on scanning system fonts; loads them
-    /// on a background thread and calls `on_ready` when fallback fonts arrive.
+    /// on a background thread after the first frame settles and calls `on_ready`
+    /// when fallback fonts arrive.
     pub(crate) fn new_deferred(on_ready: impl FnOnce() + Send + 'static) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
+            // Let frame 1 and initial page caches win disk/CPU I/O before scanning system fonts.
+            std::thread::sleep(std::time::Duration::from_millis(250));
             let loaded = Self::load_system_db();
             if tx.send(loaded).is_ok() {
                 on_ready();
@@ -414,6 +433,29 @@ impl TextEngine {
         let locale = self.fonts.locale().to_owned();
         self.fonts = FontSystem::new_with_locale_and_db(locale, db);
         self.layouts.clear();
+    }
+
+    /// How many fonts there are, which grows once those of the system arrive.
+    pub fn font_count(&self) -> usize {
+        self.fonts.db().len()
+    }
+
+    /// A font to use where `family` is not installed: one of the same kind for well-known fonts of
+    /// Windows and macOS. `None` when there is nothing like it, or no need for it.
+    pub fn stand_in(&self, family: &str) -> Option<String> {
+        let has = |name: &str| self.fonts.db().faces().any(|f| f.families.iter().any(|x| x.0.eq_ignore_ascii_case(name)));
+        let of = |names: &[&str]| names.iter().any(|n| n.eq_ignore_ascii_case(family));
+        if has(family) {
+            return None;
+        }
+        let like: &[&str] = if of(&["Consolas", "Cascadia Mono", "Cascadia Code", "Courier New", "Lucida Console", "Menlo", "Monaco", "SF Mono"]) {
+            &["Cousine", "Liberation Mono", "Noto Sans Mono", "DejaVu Sans Mono", "Adwaita Mono", "Ubuntu Mono", "Noto Mono"]
+        } else if of(&["Georgia", "Times New Roman", "Cambria", "Constantia", "Garamond", "Palatino Linotype", "Book Antiqua"]) {
+            &["Gelasio", "Noto Serif", "DejaVu Serif", "Liberation Serif", "Tinos", "FreeSerif", "Nimbus Roman"]
+        } else {
+            &[]
+        };
+        like.iter().find(|n| has(n)).map(|n| n.to_string())
     }
 
     /// Integrates background-loaded system fonts once ready. Returns `true` if layouts were invalidated.
@@ -449,6 +491,16 @@ impl TextEngine {
         self.layouts.clear();
     }
 
+    /// Queues a companion font to be loaded alongside the deferred system font database
+    /// instead of parsing it synchronously before frame 1.
+    pub fn add_font_deferred(&mut self, bytes: Vec<u8>) {
+        if self.pending_system.is_some() {
+            self.added_fonts.push(bytes);
+        } else {
+            self.add_font(bytes);
+        }
+    }
+
     /// Keeps layouts that are not drawn for at least `keep`. A layout is
     /// dropped only when both this time and 240 frames have passed since it
     /// was last used. The default is 30 seconds.
@@ -459,6 +511,15 @@ impl TextEngine {
     /// Number of laid out texts in the cache.
     pub fn cached_layouts(&self) -> usize {
         self.layouts.len()
+    }
+
+    /// Clears stale shaped text layouts when the window is hidden or minimized,
+    /// keeping layouts used on the last rendered frame to avoid restore flicker.
+    pub fn trim_idle(&mut self) {
+        let f = self.frame;
+        self.layouts.retain(|_, v| f.saturating_sub(v.1) <= 1);
+        self.layouts.shrink_to_fit();
+        self.swash = SwashCache::new();
     }
 
     pub(crate) fn begin_frame(&mut self, ppp: f32, time: f64) {
@@ -524,14 +585,18 @@ impl TextEngine {
             && st.size >= 19.0
             && matches!(st.weight, Weight::Bold | Weight::Black)
             && !self.title.is_empty();
-        let family = if st.mono {
-            self.mono.clone()
+        let (family, companion) = if st.mono {
+            (self.mono.clone(), String::new())
         } else if display {
-            self.title.clone()
+            (self.title.clone(), self.title_companion.clone())
         } else {
-            self.sans.clone()
+            (self.sans.clone(), self.sans_companion.clone())
         };
-        let mut attrs = Attrs::new().family(Family::Name(&family)).weight(CtWeight(st.weight.value()));
+        let weight = match st.weight {
+            Weight::Medium | Weight::Semibold if self.regular && st.size < 17.0 => Weight::Regular,
+            weight => weight,
+        };
+        let mut attrs = Attrs::new().family(Family::Name(&family)).weight(CtWeight(weight.value()));
         if display && st.weight == Weight::Black {
             // Spotify's large display headings use tighter tracking.
             attrs = attrs.letter_spacing(-0.04);
@@ -546,6 +611,9 @@ impl TextEngine {
         b.set_wrap(if st.wrap.is_some() { Wrap::WordOrGlyph } else { Wrap::None });
         b.set_size(st.wrap.map(|w| w * ppp), None);
         b.set_text(text, &attrs, Shaping::Advanced, align);
+        if !text.is_ascii() {
+            place_missing(b, &mut self.fonts, &attrs, &family, &companion);
+        }
         b.shape_until_scroll(&mut self.fonts, false);
 
         // Byte offset of each source line in the full text.
@@ -657,13 +725,23 @@ impl TextEngine {
         entry
     }
 
+    /// Lets `icons` draw the icons it has. `None` brings the built in ones back.
+    pub fn set_icons(&mut self, icons: Option<crate::icon::IconSource>) {
+        if self.icons.is_some() || icons.is_some() {
+            self.icons = icons;
+            // The atlas starts over with the next frame, and with it every icon.
+            self.full = true;
+        }
+    }
+
     /// Icon rasterized at `px` by `px` pixels.
     pub(crate) fn icon(&mut self, icon: Icon, px: u32) -> Option<AtlasEntry> {
         let k = Key::Icon(icon, px);
         if let Some(e) = self.atlas.get(&k) {
             return *e;
         }
-        let (data, w, h) = icon.rasterize(px);
+        let own = self.icons.as_ref().and_then(|draw| draw(icon, px)).filter(|mask| mask.len() == (px * px) as usize);
+        let (data, w, h) = own.map_or_else(|| icon.rasterize(px), |mask| (mask, px, px));
         let entry = self.insert(false, w, h, &data, Vec2::ZERO);
         self.atlas.insert(k, entry);
         entry
@@ -725,9 +803,60 @@ impl TextEngine {
     }
 }
 
+/// Chooses the font of the characters that `family` lacks, before cosmic-text does. It only takes
+/// a font of exactly the weight asked for. Few have a medium one, so on Windows medium Cyrillic
+/// came from Yu Gothic, where each letter is as wide as a Japanese character.
+fn place_missing(b: &mut Buffer, fonts: &mut FontSystem, attrs: &Attrs, family: &str, companion: &str) {
+    let face = |fonts: &FontSystem, family: &str, weight: CtWeight| {
+        let families = &[Family::Name(family)];
+        let id = fonts.db().query(&fontdb::Query { families, weight, ..Default::default() })?;
+        Some((id, fonts.db().face(id)?.weight))
+    };
+    let Some((id, has)) = face(fonts, family, attrs.weight) else { return };
+    let weight = match attrs.weight {
+        w if w == has => w,
+        // A font without a medium weight draws it as regular.
+        CtWeight::MEDIUM => CtWeight::NORMAL,
+        // The system has fonts of the other weights that suit.
+        _ => return,
+    };
+    let Some(own) = fonts.get_font(id, weight) else { return };
+    let companion_font = face(fonts, companion, weight)
+        .filter(|(_, has)| *has == weight)
+        .and_then(|(id, _)| fonts.get_font(id, weight));
+    let system = attrs.clone().weight(weight);
+    let beside = system.clone().family(Family::Name(companion));
+    let has = |font: &cosmic_text::Font, c: char| font.as_swash().charmap().map(c) != 0;
+    for line in &mut b.lines {
+        let mut list = AttrsList::new(attrs);
+        // By grapheme, so that marks stay in the font of their letter.
+        for (at, g) in line.text().grapheme_indices(true) {
+            let Some(c) = g.chars().next().filter(|c| !c.is_ascii() && !has(&own, *c)) else { continue };
+            let by_companion = companion_font.as_ref().is_some_and(|f| has(f, c));
+            list.add_span(at..at + g.len(), if by_companion { &beside } else { &system });
+        }
+        line.set_attrs_list(list);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_font_that_is_missing_gets_one_like_it() {
+        let engine = TextEngine::new();
+        let has = |name: &str| engine.fonts.db().faces().any(|f| f.families.iter().any(|x| x.0 == name));
+        for family in ["Consolas", "Georgia", "No such font at all"] {
+            if let Some(other) = engine.stand_in(family) {
+                assert!(!has(family) && has(&other), "{family} becomes {other}");
+            }
+        }
+        assert_eq!(engine.stand_in("No such font at all"), None);
+        if let Some(there) = engine.fonts.db().faces().next().map(|f| f.families[0].0.clone()) {
+            assert_eq!(engine.stand_in(&there), None, "{there} is installed");
+        }
+    }
 
     #[test]
     fn a_blur_spreads_evenly_and_keeps_the_light() {
@@ -825,5 +954,19 @@ mod tests {
         let mut t = TextEngine::new_deferred(|| {});
         let l = t.layout("Hello", &TextStyle::new(15.0));
         assert!(l.size.x > 0.0 && l.size.y > 0.0);
+    }
+
+    #[test]
+    fn trim_idle_clears_cached_layouts() {
+        let mut t = TextEngine::new();
+        let _ = t.layout("cached", &TextStyle::new(14.0));
+        assert_eq!(t.cached_layouts(), 1);
+        // Current-frame layout is kept across idle trim to avoid restore flicker.
+        t.trim_idle();
+        assert_eq!(t.cached_layouts(), 1);
+        t.begin_frame(1.0, 1.0);
+        t.begin_frame(1.0, 2.0);
+        t.trim_idle();
+        assert_eq!(t.cached_layouts(), 0);
     }
 }

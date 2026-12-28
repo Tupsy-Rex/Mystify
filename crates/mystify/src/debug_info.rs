@@ -31,7 +31,7 @@ pub fn text(ctx: &Context, window: Option<&Window>, frame: &FrameInfo, extra: &E
     let s = system();
     let gib = |bytes: Option<u64>| known(bytes.map(|b| format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64)));
     let ms = |t: f32| format!("{t:.1} ms");
-    let mut out = format!("**Mystify** {}\n\n", build());
+    let mut out = format!("**{}** {}\n\n", crate::i18n::NAME, build());
     let mut line = |name: &str, value: String| out += &format!("- {name}: {value}\n");
     line("OS", known(s.os));
     if cfg!(target_os = "linux") {
@@ -46,7 +46,7 @@ pub fn text(ctx: &Context, window: Option<&Window>, frame: &FrameInfo, extra: &E
     }
     line("CPU", format!("{}, {} threads", known(s.cpu), known(std::thread::available_parallelism().ok())));
     let used = known(s.ram_used.map(|b| format!("{} MiB", b >> 20)));
-    line("RAM", format!("{} total, {} available, {used} used by Mystify", gib(s.ram), gib(s.ram_available)));
+    line("RAM", format!("{} total, {} available, {used} used by {}", gib(s.ram), gib(s.ram_available), crate::i18n::NAME));
     line("Processes", known(s.processes));
     line("GPU", known(Some(&ctx.graphics)));
     let monitor = window.and_then(|w| w.current_monitor()).map(|m| {
@@ -61,6 +61,9 @@ pub fn text(ctx: &Context, window: Option<&Window>, frame: &FrameInfo, extra: &E
     line("Graphics preset", format!("{:?}", extra.graphics));
     line("App zoom", format!("{:.0}%, {:.2} pixels per point in effect", extra.percent() as f32, ctx.pixels_per_point));
     line("Last frame", format!("UI {}, encode {}, GPU {}", ms(frame.last.ui_ms), ms(frame.last.encode_ms), known(frame.last.gpu_ms.map(ms))));
+    let limit = if extra.eco { "Energy saver".into() } else { format!("{:?}", extra.fps_limit) };
+    let rate = (frame.interval_ms > 0.).then(|| format!("{:.0} fps", 1000. / frame.interval_ms));
+    line("Frame rate", format!("{} in motion, limit {limit}", known(rate)));
     let backend = if audio.audio_backend.is_empty() { "nothing played yet" } else { audio.audio_backend };
     let device = if extra.output.is_some() { "chosen" } else { "default" };
     line("Audio", format!("{backend}, {device} device, quality {}", extra.audio_quality.label()));

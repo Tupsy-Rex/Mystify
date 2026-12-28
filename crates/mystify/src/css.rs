@@ -1,10 +1,12 @@
 use crate::{
     model::Skin,
     themes::{Palette, Preset},
+    ui_kit,
 };
 use rust_glass::{prelude::*, winit::window::Window};
 use mystify_core::user_data;
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     collections::HashMap,
     path::{Path, PathBuf},
@@ -15,8 +17,74 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+/// What a theme can place or draw in another way. The first value of each is the usual one.
+#[derive(Clone, Copy)]
+pub enum Part {
+    /// The player of the Mystify layout goes under the search or stays at the bottom.
+    Player,
+    /// A panel of its own around that player.
+    PlayerFrame,
+    /// Names on the frames of panels.
+    PanelTitles,
+    Lists,
+    TitleCase,
+    PlayerCover,
+    /// The name of the album under the artists in the player.
+    PlayerAlbum,
+    /// The blurred cover behind the panels of the Mystify layout.
+    Backdrop,
+    /// The side of the window where the library is.
+    Library,
+}
+pub const PARTS: [(&str, &[&str]); 9] = [
+    ("--player", &["bottom", "top"]),
+    ("--player-frame", &["off", "on"]),
+    ("--panel-titles", &["off", "on"]),
+    ("--lists", &["plain", "lines", "stripes"]),
+    ("--title-case", &["normal", "upper", "lower"]),
+    ("--player-cover", &["square", "record"]),
+    ("--player-album", &["off", "on"]),
+    ("--backdrop", &["none", "cover", "moving"]),
+    ("--library", &["left", "right"]),
+];
+/// Which value of [`PARTS`] is set, for each of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Parts([Option<u8>; PARTS.len()]);
+impl Parts {
+    pub fn get(self, part: Part) -> usize {
+        self.0[part as usize].unwrap_or(0).into()
+    }
+    pub fn at(self, n: usize) -> usize {
+        self.0[n].unwrap_or(0).into()
+    }
+    fn set(&mut self, name: &str, value: &str) -> bool {
+        let Some(n) = PARTS.iter().position(|p| p.0 == name) else { return false };
+        let value = PARTS[n].1.iter().position(|v| v.eq_ignore_ascii_case(value.trim()));
+        self.0[n] = value.map(|v| v as u8).or(self.0[n]);
+        value.is_some()
+    }
+    fn or(self, base: Self) -> Self {
+        Self(std::array::from_fn(|n| self.0[n].or(base.0[n])))
+    }
+    /// The variables that are set, with their values.
+    pub fn written(self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        PARTS.iter().zip(self.0).filter_map(|((name, values), set)| Some((*name, values[usize::from(set?)])))
+    }
+}
+/// The title of a page or section as the theme writes it.
+pub fn cased(s: &str) -> Cow<'_, str> {
+    match active().parts.get(Part::TitleCase) {
+        1 => s.to_uppercase().into(),
+        2 => s.to_lowercase().into(),
+        _ => s.into(),
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CustomTheme {
+    pub parts: Parts,
+    /// How much of the color of a cover shows at the top of its page.
+    pub page_tint: Option<f32>,
     pub bg_top: Option<Color>,
     pub bg_bottom: Option<Color>,
     pub bg_glow: Option<Color>,
@@ -56,6 +124,8 @@ pub struct CustomTheme {
 
     /// Panels of the Spotify version.
     pub panel: Option<Color>,
+    /// A line around them.
+    pub panel_border: Option<Color>,
     /// Cards and fields on them.
     pub raised: Option<Color>,
     /// The same under the pointer.
@@ -74,6 +144,90 @@ pub struct CustomTheme {
     pub cover_size: Option<f32>,
 }
 
+impl CustomTheme {
+    /// The colors on the way from `self` to `to`. Where only one of them has a color, the other has
+    /// the one that the interface uses without a theme.
+    fn towards(self, to: Self, t: f32) -> Self {
+        let mix = |from: Option<Color>, to: Option<Color>, usual: Option<Color>| match (from, to) {
+            (None, None) => None,
+            _ => Some(from.or(usual).or(to)?.lerp(to.or(usual).or(from)?, t)),
+        };
+        // A theme with a background hides the cover behind the app, which fades as well.
+        let cover = |theme: &Self| theme.wallpaper_opacity.unwrap_or(if theme.has_custom_bg() { 0. } else { 1. });
+        let (before, after) = (cover(&self), cover(&to));
+        let wallpaper_opacity = if before == after { to.wallpaper_opacity } else { Some(before + (after - before) * t) };
+        let usual = |color| Some(color);
+        macro_rules! mixed {
+            ($($field:ident $usual:expr;)*) => { Self { $($field: mix(self.$field, to.$field, $usual),)* wallpaper_opacity, ..to } };
+        }
+        mixed! {
+            bg_top usual(Color::hex(0x211c38)); bg_bottom usual(Color::hex(0x090911)); bg_glow None;
+            accent usual(ui_kit::ACCENT); text usual(ui_kit::WHITE); muted usual(ui_kit::MUTED);
+            faint usual(ui_kit::FAINT); ink usual(ui_kit::INK);
+            button_bg None; button_bg_bottom None; button_hover_bg None; button_color None; button_border None;
+            button_active_bg None; button_active_bg_bottom None; button_active_color None;
+            play_bg None; play_bg_bottom None; play_color None; icon_color None; icon_hover_bg None;
+            surface_bg None; surface_bg_bottom None; surface_border None;
+            panel None; panel_border None; raised None; hover None; popup None;
+        }
+    }
+}
+
+/// The colors of a KDE color scheme that the interface needs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KdeColors {
+    /// Tool bars.
+    pub header: Color,
+    pub window: Color,
+    /// Behind lists and pages.
+    pub view: Color,
+    pub button: Color,
+    pub text: Color,
+    pub muted: Color,
+    /// Selections, and what lies on them.
+    pub highlight: Color,
+    pub selected: Color,
+    /// Text that stands out. Not every selection color can be read as text.
+    pub accent: Color,
+}
+impl KdeColors {
+    pub const BREEZE_DARK: Self = Self {
+        header: Color::hex(0x292c30),
+        window: Color::hex(0x202326),
+        view: Color::hex(0x141618),
+        button: Color::hex(0x292c30),
+        text: Color::hex(0xfcfcfc),
+        muted: Color::hex(0xa1a9b1),
+        highlight: Color::hex(0x3daee9),
+        selected: Color::hex(0x141618),
+        accent: Color::hex(0x3daee9),
+    };
+    pub const BREEZE_LIGHT: Self = Self {
+        header: Color::hex(0xe3e5e7),
+        window: Color::hex(0xeff0f1),
+        view: Color::hex(0xfefefe),
+        button: Color::hex(0xfcfcfc),
+        text: Color::hex(0x232629),
+        muted: Color::hex(0x5f6a75),
+        highlight: Color::hex(0x3daee9),
+        selected: Color::hex(0x232629),
+        accent: Color::hex(0x22688c),
+    };
+    /// Whether text is dark, on light surfaces.
+    pub fn light(&self) -> bool {
+        self.window.luma() > self.text.luma()
+    }
+    /// Lines between panels and around controls, as strong as Breeze draws them.
+    pub fn border(&self) -> Color {
+        self.window.lerp(self.text, 0.2)
+    }
+}
+impl Default for KdeColors {
+    fn default() -> Self {
+        Self::BREEZE_DARK
+    }
+}
+
 /// What lies below the listener's own `custom.css`.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Base {
@@ -81,6 +235,8 @@ pub enum Base {
     #[default]
     Plain,
     Preset(&'static Preset),
+    /// The colors of the desktop, which can change at any time.
+    Desktop(Preset),
     Palette(Palette),
     /// One of the listener's theme files.
     File(CustomTheme),
@@ -90,6 +246,7 @@ impl Base {
         match self {
             Self::Plain => CustomTheme::default(),
             Self::Preset(preset) => preset.colors(skin),
+            Self::Desktop(preset) => preset.colors(skin),
             Self::Palette(palette) => palette.theme(skin),
             Self::File(theme) => theme.completed(skin),
         }
@@ -99,6 +256,13 @@ impl Base {
 impl CustomTheme {
     pub fn has_custom_bg(&self) -> bool {
         self.bg_top.is_some() || self.bg_bottom.is_some()
+    }
+    /// Opaque theme colors cover the album unless CSS explicitly blends it in.
+    pub fn artwork_opacity(&self) -> f32 {
+        let solid = self.has_custom_bg()
+            && self.bg_top.is_none_or(|c| c.a >= 0.99)
+            && self.bg_bottom.is_none_or(|c| c.a >= 0.99);
+        self.wallpaper_opacity.unwrap_or(if solid && !backdrop() { 0. } else { 1. }).clamp(0., 1.)
     }
     /// Colors of the Spotify desktop app.
     fn spotify() -> Self {
@@ -130,13 +294,50 @@ impl CustomTheme {
             ..Default::default()
         }
     }
+    /// The colors of the desktop, on the surfaces where its own apps have them.
+    fn kde(c: KdeColors) -> Self {
+        let clear = Some(Color::TRANSPARENT);
+        let border = Some(c.border());
+        // On the accent, which is dark where surfaces are light.
+        let ink = if c.light() { ON_ART } else { c.window.lerp(Color::BLACK, 0.5) };
+        let (behind, ink) = (Some(c.header), Some(ink));
+        Self {
+            bg_top: behind,
+            bg_bottom: behind,
+            bg_glow: clear,
+            accent: Some(c.accent),
+            text: Some(c.text),
+            muted: Some(c.muted),
+            faint: Some(c.muted.lerp(c.view, 0.2)),
+            ink,
+            button_bg: Some(c.button),
+            button_hover_bg: Some(c.button),
+            button_border: border,
+            button_active_bg: Some(c.button.lerp(c.accent, 0.25)),
+            button_active_color: Some(c.text),
+            play_bg: Some(c.highlight),
+            play_color: Some(c.selected),
+            icon_color: Some(c.text),
+            icon_hover_bg: clear,
+            surface_bg: Some(c.window),
+            surface_border: border,
+            panel: Some(c.view),
+            raised: Some(c.button),
+            hover: Some(c.button.lerp(c.text, 0.1)),
+            popup: Some(c.window),
+            card_radius: Some(rust_glass::Breeze::RADIUS),
+            button_radius: Some(rust_glass::Breeze::RADIUS),
+            cover_radius: Some(rust_glass::Breeze::RADIUS),
+            ..Default::default()
+        }
+    }
     /// A theme that names only a few colors gets the others from them.
-    fn completed(self, skin: Skin) -> Self {
+    pub fn completed(self, skin: Skin) -> Self {
         let ink = self.ink.or(self.bg_bottom);
         let shared = Self { ink, play_bg: self.accent, play_color: ink, ..Default::default() };
         let rest = match skin {
             Skin::Glass => shared,
-            Skin::Spotify => Self {
+            Skin::Spotify | Skin::Kde => Self {
                 button_bg: self.raised,
                 button_hover_bg: self.hover,
                 button_active_bg: self.text,
@@ -148,16 +349,30 @@ impl CustomTheme {
         };
         self.over(rest)
     }
+    /// This theme with its colors a part of the way to those of `to`. `t` is 1 at the end.
+    pub fn toward(self, to: Self, t: f32) -> Self {
+        let ease = |from: Option<Color>, to: Option<Color>| {
+            let (Some(a), Some(b)) = (from, to) else { return to };
+            let far = [a.r - b.r, a.g - b.g, a.b - b.b, a.a - b.a].into_iter().map(f32::abs).fold(0., f32::max);
+            Some(if far < 0.004 { b } else { a.lerp(b, t) })
+        };
+        macro_rules! hues {
+            ($($field:ident)*) => { Self { $($field: ease(self.$field, to.$field),)* ..to } };
+        }
+        hues!(bg_top bg_bottom bg_glow accent text muted faint ink button_bg button_bg_bottom button_hover_bg button_color
+            button_border button_active_bg button_active_bg_bottom button_active_color play_bg play_bg_bottom play_color
+            icon_color icon_hover_bg surface_bg surface_bg_bottom surface_border panel panel_border raised hover popup)
+    }
     /// These colors, and those of `base` where there are none.
     pub fn over(self, base: Self) -> Self {
         macro_rules! merge {
             ($($field:ident)*) => { Self { $($field: self.$field.or(base.$field)),* } };
         }
-        merge!(bg_top bg_bottom bg_glow wallpaper_opacity bg_overlay_opacity accent text muted faint ink
+        merge!(parts page_tint bg_top bg_bottom bg_glow wallpaper_opacity bg_overlay_opacity accent text muted faint ink
             button_bg button_bg_bottom button_hover_bg button_color button_border button_opacity
             button_active_bg button_active_bg_bottom button_active_color play_bg play_bg_bottom play_color
             icon_color icon_hover_bg surface_bg surface_bg_bottom surface_border surface_opacity
-            glass_tint glass_opacity blur panel raised hover popup
+            glass_tint glass_opacity blur panel panel_border raised hover popup
             panel_radius card_radius button_radius cover_radius gap row_height cover_size)
     }
 }
@@ -166,10 +381,17 @@ thread_local! {
     static ACTIVE_THEME: RefCell<CustomTheme> = RefCell::new(CustomTheme::default());
     /// What the listener's own file says, without the colors of the version below it.
     static OWN: Cell<CustomTheme> = Cell::new(CustomTheme::default());
+    static LIGHT: Cell<bool> = const { Cell::new(false) };
     static SKIN: Cell<Skin> = const { Cell::new(Skin::Glass) };
+    /// Colors of the desktop, for the version that looks like KDE.
+    static KDE: Cell<KdeColors> = const { Cell::new(KdeColors::BREEZE_DARK) };
     static BASE: Cell<Base> = const { Cell::new(Base::Plain) };
     /// Colors set by extensions.
     static ADDED: Cell<CustomTheme> = Cell::new(CustomTheme::default());
+    /// What the colors were before they started to change, and when that was.
+    static GLIDE: Cell<Option<(CustomTheme, Option<f64>)>> = const { Cell::new(None) };
+    /// What they are once that is over.
+    static GOAL: Cell<CustomTheme> = Cell::new(CustomTheme::default());
 }
 
 pub fn active() -> CustomTheme {
@@ -179,15 +401,119 @@ pub fn active() -> CustomTheme {
 pub fn set_active(theme: CustomTheme) {
     OWN.set(theme);
     let mut theme = ADDED.get().over(theme).over(BASE.get().colors(SKIN.get()));
+    if kde() {
+        theme = theme.over(CustomTheme::kde(KDE.get()))
+    }
     if spotify() {
         theme = theme.over(CustomTheme::spotify())
     }
+    GOAL.set(theme);
+    // On the way to it, `glide` has the colors.
+    if GLIDE.get().is_none() {
+        show(theme);
+    }
+}
+
+/// Draws with these colors from now on.
+fn show(theme: CustomTheme) {
+    let light = if kde() {
+        theme.panel.zip(theme.text).is_some_and(|(panel, text)| panel.luma() > text.luma())
+    } else {
+        theme.bg_top.is_some_and(|c| c.luma() > 0.5)
+    };
+    LIGHT.set(light);
     ACTIVE_THEME.with(|cell| *cell.borrow_mut() = theme);
 }
 
-/// Whether the Spotify version of the interface is drawn.
+/// Whether the shown colors are dark text on light surfaces.
+pub fn light() -> bool {
+    LIGHT.get()
+}
+
+/// Whether the shown colors are light ones of KDE, whose text the painter darkens by itself.
+pub fn kde_light() -> bool {
+    kde() && light()
+}
+
+/// Whether a version with flat panels is drawn: the one of Spotify, or that of KDE, which has the
+/// same layout.
 pub fn spotify() -> bool {
-    SKIN.get() == Skin::Spotify
+    SKIN.get().flat()
+}
+
+/// Whether the version that looks like KDE is drawn.
+pub fn kde() -> bool {
+    SKIN.get() == Skin::Kde
+}
+
+/// Takes over the colors of the desktop. They fade like those of a theme.
+pub fn set_kde(colors: KdeColors) {
+    if KDE.get() == colors {
+        return;
+    }
+    let shown = active();
+    KDE.set(colors);
+    GLIDE.set(None);
+    set_active(OWN.get());
+    if kde() {
+        GLIDE.set(Some((shown, None)));
+        show(shown);
+    }
+}
+
+/// The colors of a version of the interface without a theme.
+pub fn usual(skin: Skin) -> CustomTheme {
+    if skin == Skin::Kde { CustomTheme::kde(KDE.get()) } else { CustomTheme::default() }
+}
+
+/// White that stays white in light colors, for what lies on a picture or in the accent.
+pub const ON_ART: Color = Color::rgb(0.999, 0.999, 0.999);
+
+/// What the constants of the interface, made for dark surfaces, are drawn as in light colors of KDE.
+pub fn recolor() -> Vec<(Color, Color)> {
+    if !kde_light() {
+        return Vec::new();
+    }
+    let (theme, usual) = (active(), KdeColors::BREEZE_LIGHT);
+    let (text, muted) = (theme.text.unwrap_or(usual.text), theme.muted.unwrap_or(usual.muted));
+    vec![
+        (Color::WHITE, text),
+        (ui_kit::WHITE, text),
+        (ui_kit::MUTED, muted),
+        (ui_kit::FAINT, theme.faint.unwrap_or(muted)),
+        (ui_kit::ACCENT, theme.accent.unwrap_or(usual.accent)),
+    ]
+}
+
+/// Panels beside the page. In KDE they have the color of the window, and the page that of a view.
+pub fn side() -> Option<Color> {
+    kde().then(|| active().surface_bg).flatten()
+}
+
+/// A veil that calms a picture under text.
+pub fn veil(alpha: f32) -> Color {
+    if kde_light() { ON_ART.fade(alpha) } else { Color::black(alpha) }
+}
+/// The veil of the bars above and below the panels.
+pub fn bar_veil(alpha: f32) -> Color {
+    if kde() { veil(alpha) } else { active().bg_top.unwrap_or(Color::BLACK).fade(alpha) }
+}
+
+/// How the widgets are drawn in the version that looks like KDE.
+pub fn breeze() -> Option<rust_glass::Breeze> {
+    let (theme, own) = (active(), KDE.get());
+    kde().then(|| rust_glass::Breeze {
+        button: theme.button_bg.unwrap_or(own.button),
+        view: own.view,
+        border: theme.button_border.unwrap_or(own.border()),
+        highlight: theme.play_bg.unwrap_or(own.highlight),
+        text: theme.text.unwrap_or(own.text),
+    })
+}
+
+/// Whether the blurred cover is behind the panels of the Mystify layout.
+pub fn backdrop() -> bool {
+    spotify() && active().parts.get(Part::Backdrop) > 0
 }
 
 pub fn set_skin(skin: Skin) {
@@ -198,8 +524,37 @@ pub fn set_skin(skin: Skin) {
 
 pub fn set_base(base: Base) {
     if BASE.replace(base) != base {
+        GLIDE.set(None);
         set_active(OWN.get())
     }
+}
+/// Like [`set_base`], but the colors take a moment to change. [`glide`] has to run in every frame.
+pub fn change_base(base: Base) {
+    let old = BASE.get();
+    if old == base {
+        return;
+    }
+    let shown = active();
+    set_base(base);
+    // While someone picks a color or writes a file, it has to show at once.
+    let editing = matches!((old, base), (Base::Palette(_), Base::Palette(_)) | (Base::File(_), Base::File(_)));
+    if !editing {
+        GLIDE.set(Some((shown, None)));
+        show(shown);
+    }
+}
+/// Moves the colors on to those of a new theme. Returns whether there is more to come.
+pub fn glide(now: f64, at_once: bool) -> bool {
+    const TIME: f64 = 0.55;
+    let Some((from, since)) = GLIDE.get() else { return false };
+    let since = since.unwrap_or(now);
+    let x = ((now - since) / TIME).clamp(0., 1.) as f32;
+    // The first frames are not the place for it: the app opens in its colors.
+    let done = at_once || x >= 1. || now < 1.;
+    let theme = if done { GOAL.get() } else { from.towards(GOAL.get(), x * x * (3. - 2. * x)) };
+    show(theme);
+    GLIDE.set((!done).then_some((from, Some(since))));
+    !done
 }
 /// Puts the colors of extensions over all others.
 pub fn set_added(theme: CustomTheme) {
@@ -211,6 +566,7 @@ pub fn set_added(theme: CustomTheme) {
 pub fn apply_to_context(ctx: &mut Context, default_accent: Color) {
     let t = active();
     ctx.theme.accent = t.accent.unwrap_or(default_accent);
+    ctx.theme.dark = !light();
     if let Some(tint) = t.glass_tint.or(t.glass_opacity) {
         ctx.theme.glass_tint = tint.clamp(0.0, 1.0);
     }
@@ -763,7 +1119,16 @@ fn apply_var(t: &mut CustomTheme, name: &str, val: &str) -> bool {
         *slot = value.or(*slot);
         return value.is_some();
     }
+    if t.parts.set(name, val) {
+        return true;
+    }
     match name {
+        "--page-tint" => {
+            if let Some(v) = parse_opacity(val) {
+                t.page_tint = Some(v);
+                return true;
+            }
+        }
         "--bg-color" | "--background" | "--background-color" => {
             if let Some((top, bottom)) = parse_gradient(val) {
                 t.bg_top = Some(top);
@@ -959,6 +1324,12 @@ fn apply_var(t: &mut CustomTheme, name: &str, val: &str) -> bool {
         "--panel" | "--panel-color" => {
             if let Some(c) = parse_color(val) {
                 t.panel = Some(c);
+                return true;
+            }
+        }
+        "--panel-border" => {
+            if let Some(c) = parse_color(val) {
+                t.panel_border = Some(c);
                 return true;
             }
         }
@@ -1512,6 +1883,85 @@ mod tests {
 
     fn approx(a: f32, b: f32) -> bool {
         (a - b).abs() < 0.02
+    }
+
+    #[test]
+    fn a_new_theme_glides_in() {
+        let _lock = ACTIVE_THEME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let of = |id| crate::themes::find(id).unwrap();
+        let near = |a: Option<Color>, b: u32| {
+            let (a, b) = (a.unwrap(), Color::hex(b));
+            approx(a.r, b.r) && approx(a.g, b.g) && approx(a.b, b.b)
+        };
+        for skin in [Skin::Glass, Skin::Spotify] {
+            set_active(CustomTheme::default());
+            set_skin(skin);
+            set_base(Base::Preset(of("nord")));
+            change_base(Base::Desktop(*of("cherry")));
+            assert!(near(active().accent, of("nord").accent), "nothing jumps");
+            assert!(glide(5., false));
+            let mut last = active().accent.unwrap();
+            for step in 1..5 {
+                assert!(glide(5. + step as f64 * 0.1, false), "step {step}");
+                let now = active().accent.unwrap();
+                assert!(now.r > last.r && now.b < last.b, "step {step} goes on");
+                assert!((now.r - last.r).abs() < 0.2, "step {step} is small");
+                last = now;
+            }
+            // A change on the way starts from where the colors are.
+            set_active(CustomTheme::default());
+            assert_eq!(active().accent, Some(last), "every frame sets the listener's own file again");
+            change_base(Base::Desktop(*of("nord")));
+            assert_eq!(active().accent, Some(last));
+            assert!(glide(5.5, false));
+            assert!(!glide(6.1, false));
+            assert!(near(active().accent, of("nord").accent));
+            assert!(!glide(6.2, false), "and rests");
+            assert_eq!(active(), GOAL.get());
+
+            change_base(Base::Preset(of("cherry")));
+            assert!(!glide(7., true), "at once with less motion");
+            assert!(near(active().panel, of("cherry").panel));
+            change_base(Base::Plain);
+            glide(8., false);
+            glide(8.2, false);
+            assert!(active().bg_top.is_some() && active().text.is_some());
+            glide(9., false);
+            assert_eq!(active(), GOAL.get());
+        }
+        // The cover behind the app fades with the background of a theme.
+        set_skin(Skin::Glass);
+        change_base(Base::Preset(of("nord")));
+        glide(10., false);
+        glide(10.25, false);
+        assert!(active().wallpaper_opacity.is_some_and(|o| o > 0.1 && o < 0.9));
+        glide(11., false);
+        assert_eq!(active().wallpaper_opacity, None);
+
+        let pick = |accent| Base::File(CustomTheme { accent: Some(Color::hex(accent)), ..Default::default() });
+        set_base(pick(0xff0000));
+        change_base(pick(0x00ff00));
+        assert!(near(active().accent, 0x00ff00), "a color that is being picked shows at once");
+        set_base(Base::Plain);
+    }
+
+    #[test]
+    fn a_theme_arranges_the_app() {
+        let (theme, _) = parse_css_with_stats(":root { --player: top; --lists: Stripes; --title-case: sideways; --page-tint: 40% }");
+        assert_eq!((theme.parts.get(Part::Player), theme.parts.get(Part::Lists), theme.parts.get(Part::TitleCase)), (1, 2, 0));
+        assert_eq!(theme.parts.written().collect::<Vec<_>>(), [("--player", "top"), ("--lists", "stripes")]);
+        assert_eq!(theme.page_tint, Some(0.4));
+        let below = CustomTheme { parts: parse_css_with_stats(":root { --player: bottom; --panel-titles: on }").0.parts, ..Default::default() };
+        assert_eq!([Part::Player, Part::PanelTitles].map(|p| theme.over(below).parts.get(p)), [1, 1]);
+    }
+    #[test]
+    fn artwork_opacity_respects_solid_themes_and_css_overrides() {
+        let mut theme = CustomTheme::default();
+        assert_eq!(theme.artwork_opacity(), 1.);
+        theme.bg_top = Some(Color::BLACK);
+        assert_eq!(theme.artwork_opacity(), 0.);
+        theme.wallpaper_opacity = Some(0.25);
+        assert_eq!(theme.artwork_opacity(), 0.25);
     }
 
     #[test]

@@ -206,6 +206,50 @@ impl ApiClient {
         decode_bytes(resp).await
     }
 
+    /// Unauthenticated GET enforcing a hard upper byte limit before buffering.
+    pub async fn get_public_bytes_limited(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, SpotifyError> {
+        let has_ua = headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("user-agent"));
+        let mut req = self.http.request(Method::GET, url);
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        if !has_ua {
+            req = req.header(USER_AGENT, SPOTIFY_UA);
+        }
+        let mut resp = req.send().await?;
+        let status = resp.status().as_u16();
+        if !(200..300).contains(&status) {
+            return Err(SpotifyError::Status {
+                status,
+                body: format!("HTTP {status}"),
+            });
+        }
+        if resp.content_length().is_some_and(|n| n > max_bytes as u64) {
+            return Err(SpotifyError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "response exceeded size limit",
+            )));
+        }
+        let mut out = Vec::new();
+        while let Some(chunk) = resp.chunk().await? {
+            if out.len().saturating_add(chunk.len()) > max_bytes {
+                return Err(SpotifyError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "response exceeded size limit",
+                )));
+            }
+            out.extend_from_slice(&chunk);
+        }
+        Ok(out)
+    }
+
     /// Unauthenticated GET that hands over the body as it arrives. `offset`
     /// asks for the rest of a file after an interrupted download.
     pub async fn open_public(

@@ -69,8 +69,9 @@ pub(crate) fn setting_hint(ui: &mut Ui, s: &str) {
     let w = (ui.available_width() - 12.).max(60.);
     let l = ui.layout_text(s, &TextStyle::new(12.5).wrap(w));
     let a = row(ui, l.size.y);
-    ui.painter().text(vec2(a.left() + 12., a.top()), &l, faint_color());
-    ui.space(4.);
+    let x = if css::kde() { 15. } else { 12. };
+    ui.painter().text(vec2(a.left() + x, a.top()), &l, faint_color());
+    ui.space(if css::kde() { 12. } else { 4. });
 }
 
 /// Index the actual translated labels as the page lays them out. Jump once per
@@ -123,10 +124,14 @@ impl Desk {
         let a = row(ui, if has_sub { 44. } else { 28. });
         self.v.settings_find.mark(ui, a, label);
         let bar_y = a.top() + if has_sub { 5. } else { 5.5 };
-        ui.painter().fill(rect(a.left(), bar_y, 3.5, 17.), Corner::Capsule, accent_color());
-        text(ui, sub(a, 12., 0., (a.width() - 12.).max(40.), 26.), label, 18., Weight::Bold, WHITE);
+        // Headings of KDE are only text.
+        let x = if css::kde() { 0. } else { 12. };
+        if !css::kde() {
+            ui.painter().fill(rect(a.left(), bar_y, 3.5, 17.), Corner::Capsule, accent_color());
+        }
+        text(ui, sub(a, x, 0., (a.width() - x).max(40.), 26.), label, 18., Weight::Bold, WHITE);
         if has_sub {
-            text(ui, sub(a, 12., 24., (a.width() - 12.).max(40.), 20.), subtitle, 12.5, Weight::Regular, faint_color());
+            text(ui, sub(a, x, 24., (a.width() - x).max(40.), 20.), subtitle, 12.5, Weight::Regular, faint_color());
         }
     }
 
@@ -148,8 +153,8 @@ impl Desk {
         if prev_h > 0. {
             let r = rect(start.x, start.y, w, prev_h);
             let mut p = ui.painter();
-            p.fill(r, 16., Color::white(0.028));
-            p.stroke(r, 16., 1., Color::white(0.09));
+            p.fill(r, 16., tone(0.028));
+            p.stroke(r, 16., 1., tone(0.09));
         }
         ui.padded(vec2(14., 12.), |ui| {
             let old = ui.spacing;
@@ -218,7 +223,7 @@ impl Desk {
         }
         ui.space(8.);
         let sep = row(ui, 1.);
-        ui.painter().fill(sep, 0., Color::white(0.08));
+        ui.painter().fill(sep, 0., tone(0.08));
     }
 
     pub fn settings(&mut self, ui: &mut Ui) {
@@ -236,6 +241,8 @@ impl Desk {
         let show = |target: SettingsTab| tab == SettingsTab::All || tab == target;
         if show(SettingsTab::General) {
             self.general_settings(ui);
+            #[cfg(target_os = "linux")]
+            self.linux_settings(ui);
             self.connect_settings(ui);
             self.listening_settings(ui);
             self.home_settings(ui);
@@ -285,12 +292,12 @@ impl Desk {
         });
         if open {
             let mut p = ui.painter();
-            p.fill(a, 12., Color::white(0.03 + 0.04 * h));
+            p.fill(a, 12., tone(0.03 + 0.04 * h));
             p.stroke(a, 12., 1., accent_color().fade(0.35));
         } else if h > 0.01 {
-            ui.painter().fill(a, 12., Color::white(0.05 * h));
+            ui.painter().fill(a, 12., tone(0.05 * h));
         }
-        right(ui, sub(b, 0., 0., b.width() - 30., 34.), state, 13.5, Weight::Medium, if open { accent_color().lerp(WHITE, 0.45) } else { MUTED });
+        right(ui, sub(b, 0., 0., b.width() - 30., 34.), state, 13.5, Weight::Medium, if open { accent_color().lerp(text_color(), 0.45) } else { MUTED });
         ui.painter().icon(
             vec2(b.right() - 9., b.center().y),
             17.,
@@ -394,6 +401,7 @@ impl Desk {
                         this.v.lang_at = ui.ctx.time.max(0.001);
                         this.save();
                         crate::tray::refresh_language();
+                        this.v.last_tray = None;
                         // Spotify's own titles are in the old language.
                         this.pages.retain(|r, _| matches!(r, Route::Profile | Route::Library(_)));
                         this.loading.clear();
@@ -404,6 +412,42 @@ impl Desk {
                 }
                 #[cfg(windows)]
                 this.startup_setting(ui);
+                if !this.v.monitors.is_empty() {
+                    let b = this.setting(ui, tr("Startup display"));
+                    let mut choices: Vec<(Option<String>, String)> =
+                        vec![(None, tr("Last used").to_owned())];
+                    for (id, label) in &this.v.monitors {
+                        choices.push((Some(id.clone()), label.clone()));
+                    }
+                    let labels: Vec<&str> = choices.iter().map(|(_, l)| l.as_str()).collect();
+                    let mut idx = this
+                        .extra
+                        .startup_monitor
+                        .as_deref()
+                        .and_then(|saved| {
+                            choices
+                                .iter()
+                                .position(|(id, _)| id.as_deref() == Some(saved))
+                        })
+                        .unwrap_or(0);
+                    let picked = ui.in_rect("startup-display", b, |ui| {
+                        ComboBox::new(&mut idx, &labels)
+                            .width(b.width())
+                            .max_height(260.)
+                            .show(ui)
+                    });
+                    if picked {
+                        let next = choices.get(idx).and_then(|(id, _)| id.clone());
+                        if next != this.extra.startup_monitor {
+                            this.extra.startup_monitor = next;
+                            this.save();
+                        }
+                    }
+                    setting_hint(
+                        ui,
+                        tr("Choose which monitor Mystify opens on, or remember the last window position."),
+                    );
+                }
                 let minimize = this.extra.close_behavior == CloseBehavior::MinimizeToTray;
                 if this.setting_switch(ui, tr("Close button should minimize the Mystify window"), minimize) {
                     this.extra.close_behavior = if minimize { CloseBehavior::Quit } else { CloseBehavior::MinimizeToTray };
@@ -443,11 +487,16 @@ impl Desk {
                     this.save();
                 }
                 setting_hint(ui, tr(this.extra.audio_quality.detail()));
+                setting_hint(
+                    ui,
+                    tr("Auto picks the best quality available. Lossless prefers FLAC and falls back to 320 kbps; requires Spotify Premium."),
+                );
+                // Always reserve the status row height so skipping songs never shifts the page layout.
+                let a = row(ui, 26.);
                 let format = &this.audio.format_label;
                 let badge = playback::stream_badge(format).filter(|_| this.audio.now_playing.is_some());
                 let display_format = playback::localized_format(format);
                 if let Some(badge) = badge {
-                    let a = row(ui, 26.);
                     let line = tf("Currently playing: {format}", &[("format", &display_format)]);
                     let text_w = ui.ctx.measure(&line, 12.5, Weight::Regular).x;
                     text(
@@ -463,11 +512,6 @@ impl Desk {
                     let b = rect(bx, a.center().y - 10., badge_w, 20.);
                     ui.painter().fill(b, Corner::Capsule, Color::hex(0x3b82f6));
                     center(ui, b, badge, 11., Weight::Semibold, WHITE);
-                } else {
-                    setting_hint(
-                        ui,
-                        tr("Auto picks the best quality available. Lossless prefers FLAC and falls back to 320 kbps; requires Spotify Premium."),
-                    );
                 }
                 if this.setting_switch(ui, tr("Normalize volume"), !this.extra.no_normalize) {
                     this.extra.no_normalize ^= true;
@@ -523,6 +567,11 @@ impl Desk {
                     this.save()
                 }
                 setting_hint(ui, tr("Songs follow each other without a pause."));
+                if this.setting_switch(ui, tr("Play only the songs found in a playlist"), !this.extra.search_plays_all) {
+                    this.extra.search_plays_all ^= true;
+                    this.save()
+                }
+                setting_hint(ui, tr("When you search in a playlist, Play and Shuffle use only the songs that match."));
                 let enabled = ui.enabled;
                 if this.audio.context_uri == mystify_core::dj::URI {
                     setting_hint(ui, tr("DJ controls the order of this set. Your playback settings return when you play something else."));
@@ -578,16 +627,34 @@ impl Desk {
             tr("Appearance"),
             tr("Layout, theme, zoom, and track list columns"),
             |this, ui| {
-                let a = row(ui, skin::cards_height(ui.available_width()));
-                if let Some(skin) = skin::cards(ui, a, this.extra.skin.or(Some(Skin::Glass))) {
-                    this.set_skin(ui.ctx, skin)
+                use skin::Choice;
+                let choices = Choice::all();
+                let a = row(ui, skin::cards_height(ui.available_width(), choices.len()));
+                let whole = this.whole_theme() || this.v.gallery;
+                let on = if whole { Choice::Themes } else { Choice::Layout(this.extra.skin.unwrap_or_default()) };
+                match skin::cards(ui, a, &choices, Some(on)) {
+                    Some(Choice::Layout(skin)) => this.leave_gallery(ui.ctx, skin),
+                    Some(Choice::Themes) => this.v.gallery = true,
+                    None => (),
                 }
-                ui.space(4.);
-                let a = row(ui, 34.);
-                this.v.settings_find.mark(ui, a, tr("Theme"));
-                text(ui, a, tr("Theme"), 15., Weight::Semibold, WHITE);
-                right(ui, a, &this.theme_name(), 14., Weight::Medium, MUTED);
-                this.theme_settings(ui);
+                let searching = !this.v.settings_find.query.is_empty();
+                let head = |this: &mut Self, ui: &mut Ui, label: &str| {
+                    ui.space(4.);
+                    let a = row(ui, 34.);
+                    this.v.settings_find.mark(ui, a, label);
+                    text(ui, a, label, 15., Weight::Semibold, WHITE);
+                    right(ui, a, &this.theme_name(), 14., Weight::Medium, MUTED);
+                };
+                let gallery = whole || searching;
+                if gallery {
+                    head(this, ui, tr("Themes"));
+                    this.theme_gallery(ui);
+                }
+                if !gallery || searching {
+                    head(this, ui, tr("Colors"));
+                    this.theme_settings(ui);
+                }
+                this.background_settings(ui);
                 ui.space(4.);
                 this.zoom_level(ui);
                 // The bar of the other version always reaches over the whole window.
@@ -840,11 +907,24 @@ impl Desk {
                         },
                     )
                 }
-                if cfg!(windows) {
+                if cfg!(any(windows, target_os = "linux")) {
                     if this.setting_switch(ui, tr("Shortcuts in other windows"), this.extra.hotkeys) {
                         this.extra.hotkeys ^= true;
                         this.save()
                     }
+                    #[cfg(target_os = "linux")]
+                    if this.extra.hotkeys {
+                        use hotkeys::State;
+                        match this.hotkeys.as_ref().map(|h| h.state()).unwrap_or_default() {
+                            State::Waiting | State::Refused => setting_hint(ui, tr("Your desktop asks you to confirm the keys.")),
+                            State::Ready(keys) if keys.is_empty() => {
+                                setting_hint(ui, tr("No keys are set. Choose them in the shortcut settings of your desktop."))
+                            }
+                            State::Ready(keys) => setting_hint(ui, &keys),
+                            State::Unavailable => setting_hint(ui, tr("Your desktop doesn’t offer this. Toggle to retry.")),
+                        }
+                    }
+                    #[cfg(not(target_os = "linux"))]
                     if this.extra.hotkeys {
                         let taken = this.hotkeys.as_ref().map(|h| h.taken.join(", ")).filter(|keys| !keys.is_empty());
                         match taken {
@@ -900,6 +980,7 @@ impl Desk {
                 let a = row(ui, 22.);
                 let l = clamp(ui, &folder, 12.5, Weight::Regular, (a.width() - 12.).max(40.), 1);
                 ui.painter().text(vec2(a.left() + 12., a.center().y - l.size.y * 0.5), &l, faint_color());
+                this.download_list(ui);
                 if let Some(exp) = this.v.export.as_ref() {
                     let (done, total, current, canceling) =
                         (exp.done, exp.total, exp.current.clone(), exp.canceling);
@@ -921,24 +1002,44 @@ impl Desk {
                     if !current.is_empty() {
                         let a = row(ui, 20.);
                         let l = clamp(ui, &current, 12., Weight::Regular, a.width(), 1);
-                        ui.painter().text(vec2(a.left(), a.center().y - l.size.y * 0.5), &l, MUTED);
+                        ui.painter().text(vec2(a.left(), a.center().y - l.size.y * 0.5), &l, muted_color());
                     }
                     ui.ctx.request_repaint_after(Duration::from_millis(33));
                 }
-                let a = this.setting(ui, tr("Cache limit after restart"));
-                let limits = [128, 256, 512, 1024, 2048];
-                let mut i = limits
-                    .iter()
-                    .position(|v| *v == this.prefs.audio_cache_limit_mb)
-                    .unwrap_or(2);
-                if ui
-                    .in_rect("limit", a, |ui| {
-                        ui.add(Segmented::new(&mut i, &["128", "256", "512", "1G", "2G"]).width(a.width()))
-                    })
-                    .changed()
-                {
-                    this.prefs.audio_cache_limit_mb = limits[i];
-                    this.save()
+                let a = this.setting(ui, tr("Cache limit"));
+                let track = sub(a, 0., 1., (a.width() - 68.).max(60.), 32.);
+                let preview_id = ui.make_id("cache-limit-preview");
+                let preview: Option<usize> = ui.ctx.try_get(preview_id).flatten();
+                let mut step = preview
+                    .unwrap_or_else(|| cache_limit_index(this.prefs.audio_cache_limit_mb))
+                    as f32;
+                let r = ui.in_rect("limit", track, |ui| {
+                    ui.add(
+                        Slider::new(&mut step, 0.0..=(CACHE_LIMITS_MB.len() - 1) as f32)
+                            .step(1.)
+                            .width(track.width())
+                            .scale(0.72)
+                            .tint(accent_color()),
+                    )
+                });
+                ui.ctx.access_label(r.id, tr("Cache limit"));
+                let idx = (step.round() as usize).min(CACHE_LIMITS_MB.len() - 1);
+                right(
+                    ui,
+                    sub(a, a.width() - 62., 0., 62., 34.),
+                    CACHE_LIMIT_LABELS[idx],
+                    14.,
+                    Weight::Semibold,
+                    WHITE,
+                );
+                ui.ctx.set(preview_id, r.held.then_some(idx));
+                if !r.held && (r.released || r.changed()) {
+                    let next = CACHE_LIMITS_MB[idx];
+                    if next != this.prefs.audio_cache_limit_mb {
+                        this.prefs.audio_cache_limit_mb = next;
+                        this.save();
+                        this.jobs.apply_cache_limit(next * 1024 * 1024);
+                    }
                 }
                 ui.horizontal(|ui| {
                     let size = (this.v.cache_bytes.unwrap_or(0) / 1048576).to_string();
@@ -987,6 +1088,8 @@ impl Desk {
                     &[("version", updater::CURRENT_VERSION)],
                 );
                 setting_hint(ui, &about);
+                #[cfg(target_os = "linux")]
+                setting_hint(ui, "Penguify is an unofficial Linux version of Mystify by Livasky. The Mystify project does not make or support it.");
                 if this.fold(ui, "legal", tr("Legal notices and licenses"), "") {
                     this.fold_body(ui, |this, ui| {
                         para(ui, tr("Spotify and the Spotify logo are trademarks of Spotify or its licensors. Music, artwork, lyrics and other content belong to their respective rights holders."));
@@ -1072,8 +1175,8 @@ impl Desk {
         let w = ui.available_width();
         let a = row(ui, 98.);
         let mut p = ui.painter();
-        p.fill(a, 12., Color::white(0.052));
-        p.stroke(a, 12., 1., Color::white(0.07));
+        p.fill(a, 12., tone(0.052));
+        p.stroke(a, 12., 1., tone(0.07));
         self.v.settings_find.mark(ui, a, tr("Zoom level"));
         text(ui, sub(a, 15., 12., w - 158., 28.), tr("Zoom level"), 15., Weight::Medium, WHITE);
         let b = sub(a, 14., 48., w - 28., 34.);
@@ -1131,9 +1234,29 @@ impl Desk {
     }
 }
 
+const CACHE_LIMITS_MB: [u64; 7] = [128, 256, 512, 1024, 2048, 5120, 10240];
+const CACHE_LIMIT_LABELS: [&str; 7] = ["128 MB", "256 MB", "512 MB", "1 GB", "2 GB", "5 GB", "10 GB"];
+
+fn cache_limit_index(mb: u64) -> usize {
+    CACHE_LIMITS_MB
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, &v)| v.abs_diff(mb))
+        .map_or(2, |(i, _)| i)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn album_animation_is_opt_in_and_persists() {
+        let mut extra: Extras = serde_json::from_str("{}").unwrap();
+        assert!(!extra.moving_background);
+        extra.moving_background = true;
+        let saved = serde_json::to_vec(&extra).unwrap();
+        assert!(serde_json::from_slice::<Extras>(&saved).unwrap().moving_background);
+    }
 
     #[test]
     fn settings_tabs_have_unique_labels_and_default_to_general() {
@@ -1143,5 +1266,17 @@ mod tests {
         assert!(labels.contains("All"));
         assert!(labels.contains("Audio"));
         assert!(labels.contains("Appearance"));
+    }
+
+    #[test]
+    fn cache_limit_steps_cover_128_mb_through_10_gb() {
+        assert_eq!(CACHE_LIMITS_MB, [128, 256, 512, 1024, 2048, 5120, 10240]);
+        assert_eq!(CACHE_LIMIT_LABELS.len(), CACHE_LIMITS_MB.len());
+        for (i, &mb) in CACHE_LIMITS_MB.iter().enumerate() {
+            assert_eq!(cache_limit_index(mb), i);
+        }
+        assert_eq!(cache_limit_index(64), 0);
+        assert_eq!(cache_limit_index(4096), 5);
+        assert_eq!(cache_limit_index(16384), 6);
     }
 }

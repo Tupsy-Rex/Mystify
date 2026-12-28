@@ -7,9 +7,25 @@ use mystify_player::{EqBlend, FilterBlend, VolumeBlend};
 use fixture::{BAD_EMPTY, BAD_ENDLESS, BAD_FIELDS, BAD_HUGE, BAD_OFFLINE};
 use rust_glass::{accessibility::Node, headless::Headless, input::{Event as E, Modifiers}};
 
+mod casting;
 mod discover;
+#[cfg(target_os = "linux")]
+mod kde_lists;
+#[cfg(target_os = "linux")]
+mod kde_windows;
+#[cfg(target_os = "linux")]
+mod linux_desktop;
+mod lyric_timing;
+mod downloads;
+mod found;
+mod moods;
 mod own_sections;
+mod gallery;
+mod closer;
 mod own_themes;
+#[cfg(target_os = "linux")]
+mod shuffle_styles;
+mod save_menu;
 
 const NORMAL: (u32, u32) = (1340, 844);
 const SMALL: (u32, u32) = (760, 540);
@@ -100,13 +116,13 @@ async fn everyday_listening_shortcuts() {
                 .rect.center()
         };
         use mystify_player::ShuffleMode;
-        for (label, mode) in [("Balanced", ShuffleMode::Balanced), ("Fresh", ShuffleMode::Fresh), ("Random", ShuffleMode::Random)] {
+        for (label, mode) in [("Balanced", ShuffleMode::Balanced), ("Fresh", ShuffleMode::Fresh), ("Smart shuffle", ShuffleMode::Smart), ("Random", ShuffleMode::Random)] {
             let shuffle = find(&ctx, "Shuffle");
             step(&mut d, &mut ctx, &[E::PointerMoved(shuffle)]);
             step(&mut d, &mut ctx, &[E::SecondaryDown]);
             step(&mut d, &mut ctx, &[]);
             assert!(matches!(d.v.menu, Some(menus::Menu::ShuffleStyle)), "{skin:?} shuffle menu");
-            for choice in ["Random", "Balanced", "Fresh"] {
+            for choice in ["Random", "Balanced", "Fresh", "Smart shuffle"] {
                 find(&ctx, choice);
             }
             let point = find(&ctx, label);
@@ -423,6 +439,42 @@ async fn every_page() {
 }
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn liked_songs_by_artist() {
+    let artist = Route::item("spotify:artist:ferry");
+    let shortcut = "Liked Songs by Night Ferry";
+    for skin in [Skin::Glass, Skin::Spotify] {
+        let mut w = Walk::new(NORMAL).await;
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.go(artist.clone()).await;
+        w.save(&format!("artist-{skin:?}"));
+        w.click(shortcut);
+        w.wait().await;
+        w.save(&format!("artist-likes-{skin:?}"));
+        assert_ne!(w.desk().route, artist);
+        assert!(w.node("Cabin 412").is_some());
+        assert!(w.node("Stairwell, 4 a.m.").is_some(), "{skin:?}: missing featured credit");
+        let by_artist = |t: &Track| t.artists.iter().any(|a| a.uri == artist.uri());
+        assert!(w.desk().v.right_targets.iter().all(|(_, menu)| match menu {
+            menus::Menu::Song(t, _) => by_artist(t),
+            _ => true,
+        }));
+
+        // The upper Play button starts the list. Pause before the fixture needs audio.
+        w.press(w.top("Play"));
+        w.desk().player.send(PlayerCommand::SetPaused(true));
+        w.click("Back");
+        w.wait().await;
+        assert_eq!(w.desk().route, artist);
+        assert!(w.node(shortcut).is_some());
+        let audio = &w.desk().audio;
+        assert_eq!(audio.context_uri, "mystify:liked:spotify:artist:ferry");
+        assert_eq!(audio.context_len, 9);
+        assert!(audio.now_playing.as_ref().is_some_and(by_artist));
+        assert!(audio.upcoming.iter().all(|item| by_artist(&item.track)));
+    }
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
 async fn every_size() {
     let titles: HashSet<String> = fixture::all_tracks().into_iter().map(|t| t.title).collect();
     for (size, tag, rows) in [(SMALL, "small", 5), ((1000, 640), "medium", 6), (NORMAL, "normal", 11), (WIDE, "wide", 15), ((2560, 1400), "huge", 22)] {
@@ -705,6 +757,184 @@ async fn spotify_version() {
     assert!(w.host.ctx.theme.flat.is_none() && w.desk().look == Look::default());
     w.save("sp-29-back-to-glass");
 }
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn kde_version() {
+    kde_pictures("kde", css::KdeColors::BREEZE_DARK).await
+}
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn kde_light() {
+    kde_pictures("light", css::KdeColors::BREEZE_LIGHT).await
+}
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE, a GPU and KDE"]
+async fn kde_of_this_desktop() {
+    kde_pictures("desk", system_theme::kde().expect("KDE").colors).await
+}
+#[cfg(target_os = "linux")]
+async fn kde_pictures(to: &str, colors: css::KdeColors) {
+    let mut w = Walk::new((1280, 820)).await;
+    w.host.ctx.theme.scroll_bars = true;
+    system_theme::pretend(colors, "breeze");
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Kde);
+    w.play("water", 1, 74_000, true).await;
+    for (name, route) in [
+        ("1-home", Route::home()),
+        ("2-playlist", list("m_road")),
+        ("3-search", Route::Search("ода".into())),
+        ("4-settings", Route::Settings),
+    ] {
+        w.go(route).await;
+        w.save(&format!("{to}-{name}"));
+    }
+    assert!(w.host.ctx.theme.breeze.is_some() && css::kde() && css::spotify());
+    w.click("Appearance");
+    w.wait().await;
+    w.save(&format!("{to}-5-appearance"));
+    w.click("Performance");
+    w.wait().await;
+    w.scroll_to("Energy saver, 30 fps", 560.).await;
+    w.save(&format!("{to}-6-controls"));
+    w.go(list("m_road")).await;
+    w.desk().v.pane = Pane::Queue;
+    w.wait().await;
+    w.click("Sort and view");
+    w.wait().await;
+    w.save(&format!("{to}-7-queue-menu"));
+    w.desk().v.pane = Pane::Details;
+    w.wait().await;
+    w.save(&format!("{to}-8-song"));
+    w.desk().v.expanded = true;
+    w.wait().await;
+    w.save(&format!("{to}-9-large"));
+    w.desk().v.expanded = false;
+    w.wait().await;
+    // The desktop changes its colors while the app runs.
+    let other = if colors.light() { css::KdeColors::BREEZE_DARK } else { css::KdeColors::BREEZE_LIGHT };
+    system_theme::pretend(other, "breeze");
+    w.wait().await;
+    w.wait().await;
+    assert_eq!((css::light(), w.host.ctx.theme.dark), (other.light(), !other.light()));
+    assert_eq!(css::active().text, Some(other.text));
+    w.save(&format!("{to}-a-switched"));
+    // Then only its icons.
+    for icons in std::env::var("ICON_THEMES").unwrap_or_default().split(',').filter(|i| !i.is_empty()) {
+        system_theme::pretend(colors, icons);
+        w.wait().await;
+        w.wait().await;
+        assert_eq!(w.desk().v.kde_icons.as_deref(), Some(icons));
+        w.save(&format!("{to}-b-{icons}"));
+    }
+    // The other versions get their own widgets back.
+    for skin in [Skin::Spotify, Skin::Glass] {
+        w.app.0.set_skin(&mut w.host.ctx, skin);
+        w.wait().await;
+        assert!(w.host.ctx.theme.breeze.is_none() && !css::kde());
+        assert!(w.host.ctx.theme.dark && w.host.ctx.theme.recolor.is_empty());
+        assert_eq!(w.host.ctx.text.sans, themes::FONT);
+    }
+}
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn kde_more_dark() {
+    kde_more("more-dark", css::KdeColors::BREEZE_DARK).await
+}
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn kde_more_light() {
+    kde_more("more-light", css::KdeColors::BREEZE_LIGHT).await
+}
+/// Everything that is not a plain page.
+#[cfg(target_os = "linux")]
+async fn kde_more(to: &str, colors: css::KdeColors) {
+    let mut w = Walk::new((1280, 820)).await;
+    w.host.ctx.theme.scroll_bars = true;
+    system_theme::pretend(colors, "breeze");
+    w.app.0.set_skin(&mut w.host.ctx, Skin::Kde);
+    w.play("water", 1, 74_000, true).await;
+    for (name, route) in [
+        ("01-artist", Route::item("spotify:artist:juno")),
+        ("02-library", Route::library()),
+        ("03-browse", Route::Search(String::new())),
+        ("04-recents", Route::Recents(0)),
+        ("05-files", Route::Files),
+        ("06-error", Route::item(BAD_OFFLINE)),
+        ("07-show", Route::item("spotify:show:pod_city")),
+    ] {
+        w.go(route).await;
+        w.save(&format!("{to}-{name}"));
+    }
+    w.go(list("m_road")).await;
+    for (name, pane) in [("10-lyrics", Pane::Lyrics), ("11-devices", Pane::Connect), ("12-output", Pane::AudioOutput), ("13-friends", Pane::Friends)] {
+        w.desk().v.pane = pane;
+        w.wait().await;
+        w.save(&format!("{to}-{name}"));
+    }
+    w.desk().v.pane = Pane::None;
+    w.wait().await;
+    // Beside the name, as the middle of the row is the name of the album.
+    let row = w.node("Cabin 412").expect("the first song").rect;
+    let song = vec2(row.left() + 260., row.center().y);
+    w.right_press(song);
+    w.wait().await;
+    assert!(w.find("Add to queue").is_some(), "the menu of a song");
+    w.save(&format!("{to}-20-song-menu"));
+    w.tap(Key::Escape);
+    w.wait().await;
+    w.click("More controls");
+    w.wait().await;
+    w.save(&format!("{to}-21-player-menu"));
+    w.tap(Key::Escape);
+    w.wait().await;
+    w.click("Name & details");
+    w.wait().await;
+    w.save(&format!("{to}-22-dialog"));
+    w.tap(Key::Escape);
+    w.wait().await;
+    w.desk().open_dj();
+    w.wait().await;
+    w.save(&format!("{to}-23-dj"));
+    let p = w.desk().dj.anchor.center();
+    w.press(p);
+    w.wait().await;
+    w.go(Route::Settings).await;
+    w.click("Audio");
+    w.wait().await;
+    w.save(&format!("{to}-30-audio"));
+    w.click("System");
+    w.wait().await;
+    w.save(&format!("{to}-31-system"));
+    w.desk().v.unfolded.insert("equalizer");
+    w.click("All");
+    w.scroll_to("Equalizer", 100.).await;
+    w.save(&format!("{to}-32-equalizer"));
+    w.go(Route::home()).await;
+    w.desk().v.expanded = true;
+    w.desk().v.pane = Pane::Lyrics;
+    w.wait().await;
+    w.save(&format!("{to}-40-stage-lyrics"));
+    struct Mini<'a>(&'a mut Desk, Option<ImageId>, bool);
+    impl App for Mini<'_> {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            let glow = *self.1.get_or_insert_with(|| glow(ctx));
+            self.0.mini_ui(ctx, glow, self.2);
+        }
+    }
+    let out = w.out.clone();
+    for (name, size, lyrics) in [("bar", (472, 148), false), ("cover", (320, 320), false), ("lyrics", (472, 420), true)] {
+        let mut host = Headless::new(size.0 * 2, size.1 * 2, 2.).expect("a GPU");
+        let mut mini = Mini(w.desk(), None, lyrics);
+        host.step(&mut mini, 0.02, &[E::Focus(true)]);
+        host.settle(&mut mini, 1.);
+        image::RgbaImage::from_raw(size.0 * 2, size.1 * 2, host.pixels()).unwrap().save(out.join(format!("{to}-50-mini-{name}.png"))).unwrap();
+    }
+}
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
 async fn spotify_sidebar() {
@@ -766,6 +996,29 @@ async fn spotify_sidebar() {
     w.wait().await;
     assert!(w.find("Recently played").is_none());
     w.save("sb-9-lyrics");
+}
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
+async fn glass_queue_shows_what_was_played() {
+    let mut w = Walk::playing(NORMAL).await;
+    w.desk().v.pane = Pane::Queue;
+    w.wait().await;
+    w.save("gq-1-queue");
+    let here = fixture::all_tracks()[6].clone();
+    w.desk().extra.played = vec![RecentItem { added_at: "2026-12-23T19:00:00Z".into(), ..recent_item_from_track(&here) }];
+    w.click("Recently played");
+    w.wait().await;
+    w.save("gq-2-played");
+    let elsewhere = fixture::all_tracks()[1].title.clone();
+    assert!(w.find(&here.title).is_some(), "a song played here");
+    assert!(w.find(&elsewhere).is_some(), "a song the account played elsewhere");
+    let row = w.find(&here.title).unwrap();
+    w.at(row);
+    w.frames(40);
+    w.save("gq-3-hover");
+    w.click("Next up");
+    w.wait().await;
+    assert!(w.desk().v.queue_tab == 0);
 }
 /// Lyrics with held and quick words, a pause, and lines that not everybody can read.
 fn sung_page() -> Page {
@@ -962,7 +1215,7 @@ fn the_first_start_asks_for_a_version() {
         let image = image::RgbaImage::from_raw(size.0, size.1, host.pixels()).expect("a full frame");
         let out = PathBuf::from(std::env::var("LAB_OUT").unwrap_or("target/ui-lab/shots".into()));
         image.save(out.join(format!("sp-00-{tag}-choice.png"))).expect("a writable folder");
-        let card = host.ctx.access_nodes().iter().find(|n| n.label == "Mystify").expect("a card").rect;
+        let card = host.ctx.access_nodes().iter().find(|n| n.label == i18n::NAME).expect("a card").rect;
         assert!(host.ctx.screen.contains(card.min) && host.ctx.screen.contains(card.max), "{tag}: {card:?}");
         for e in [E::PointerMoved(card.center()), E::PointerDown, E::PointerUp] {
             host.step(&mut app, 1. / 60., &[e]);
@@ -1557,7 +1810,10 @@ async fn play_sound(w: &mut Walk, album: &str) {
     let page = w.desk().pages[&r].clone();
     let mut track = page.playback().expect("a playable page").2[1].clone();
     (track.uri, track.duration_ms) = (uri.into(), len as u64 * 1000 / rate as u64);
-    let file = local_files::LocalFile { uri: uri.into(), path, title: track.title.clone(), artist: String::new(), album: String::new(), duration_ms: track.duration_ms };
+    let file = local_files::LocalFile {
+        uri: uri.into(), path, title: track.title.clone(), artist: String::new(), album: String::new(),
+        duration_ms: track.duration_ms, track_number: track.track_number, disc_number: track.disc_number,
+    };
     local_files::save_registry(&[file]).expect("a profile to write to");
     w.desk().start("Sound", uri, &[track], 0);
     w.wait().await;
@@ -2404,21 +2660,29 @@ async fn bar_and_lyrics() {
     w.wait().await;
     shot(&w, "j-lyrics-later");
 }
-/// The new languages, in a normal and in a small window.
+/// The languages added later and those in other scripts, in a normal and in a small window.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs MYSTIFY_FIXTURE and a GPU"]
 async fn new_languages() {
     use i18n::Language::*;
     let only = std::env::var("LAB_LANG").unwrap_or_default();
-    for language in [Portuguese, Italian, Turkish, Hindi, Chinese, Japanese].into_iter().filter(|l| only.is_empty() || l.code() == only) {
+    for language in [Portuguese, Italian, Turkish, Hindi, Chinese, Japanese, Russian].into_iter().filter(|l| only.is_empty() || l.code() == only) {
         for (size, tag) in [(NORMAL, "normal"), (SMALL, "small")] {
             let mut w = Walk::playing(size).await;
             i18n::set(language);
-            w.host.ctx.text.set_locale(language.code());
+            add_fonts(&mut w.host.ctx);
             w.go(Route::Settings).await;
             w.save(&format!("140-{}-{tag}-settings", language.code()));
+            w.desk().v.settings_tab = settings::SettingsTab::Audio;
+            w.wait().await;
             w.scroll_to(tr("Gapless playback"), 260.).await;
             w.save(&format!("140-{}-{tag}-playback", language.code()));
+            if size == NORMAL {
+                w.go(list("m_rain")).await;
+                w.right_press(vec2(600., 382.));
+                w.wait().await;
+                w.save(&format!("140-{}-{tag}-menu", language.code()));
+            }
         }
     }
     i18n::set(English);
@@ -2570,7 +2834,7 @@ async fn enlarge_artwork() {
             match kind {
                 "album" => w.tap(Key::Escape),
                 "playlist" => w.click("Close artwork"),
-                _ => w.press(vec2(380., 270.)),
+                _ => w.press(vec2(24., 24.)),
             }
             assert!(w.desk().v.enlarged_art.as_ref().is_some_and(|p| p.closing.is_some()));
             w.wait().await;

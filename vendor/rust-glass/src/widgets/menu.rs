@@ -73,6 +73,7 @@ impl Widget for MenuItem<'_> {
             r.clicked = true;
         }
         let h = ui.ctx.animate_bool(r.id, r.hovered, Tuning::SNAP);
+        let breeze = ui.ctx.theme.breeze;
         let st = TextStyle::new(ui.ctx.theme.body_size).weight(Weight::Medium);
         let l = ui.layout_text(self.label, &st);
         let s = ui.layout_text(self.shortcut, &TextStyle::new(ui.ctx.theme.caption_size));
@@ -82,7 +83,13 @@ impl Widget for MenuItem<'_> {
             ui.ctx.cursor = Cursor::Pointer;
         }
         let mut p = ui.painter();
-        p.fill(r.rect, 14.0, fill.fade(h));
+        match breeze {
+            Some(b) => {
+                p.fill(r.rect, crate::theme::Breeze::RADIUS, b.checked().fade(h));
+                p.stroke(r.rect, crate::theme::Breeze::RADIUS, 1.0, b.frame(1.0).fade(h));
+            }
+            None => p.fill(r.rect, 14.0, fill.fade(h)),
+        }
         let cy = r.rect.center().y;
         let mut x = r.rect.min.x + 12.0;
         if let Some(i) = self.icon {
@@ -167,7 +174,12 @@ impl<'a> MenuButton<'a> {
         let gel = PressEffect::update(ui.ctx, &r, 1.0);
         let fade = 1.0 - popup_presence(t);
         let mut s = ui.surface;
-        if ui.surface.is_glass() {
+        if let Some(b) = ui.ctx.theme.breeze {
+            let radius = crate::theme::Breeze::RADIUS;
+            let mut p = ui.painter();
+            p.fill(r.rect, radius, b.button.fade(fade));
+            p.stroke(r.rect, radius, 1.0, b.frame(gel.hover).fade(fade));
+        } else if ui.surface.is_glass() {
             let c = s.fill_color();
             ui.painter().fill(gel.rect, Corner::Capsule, c.fade(fade * (1.0 + 0.5 * gel.hover)));
         } else {

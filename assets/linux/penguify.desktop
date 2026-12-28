@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Penguify
+GenericName=Music Player
+Comment=Play your Spotify library and local music
+Exec=penguify %u
+Icon=penguify
+Terminal=false
+MimeType=x-scheme-handler/spotify;
+Categories=AudioVideo;Audio;Player;
+Keywords=music;spotify;player;lyrics;
+StartupWMClass=penguify

@@ -246,6 +246,8 @@ impl MiniWindow {
 
 #[derive(Clone)]
 pub struct Snapshot {
+    /// The desktop is painted behind the player already.
+    pub desktop: bool,
     pub track_key: String,
     pub title: String,
     pub artist: String,
@@ -362,6 +364,14 @@ pub struct LyricsPanel {
     pub can_load:bool,
     pub page:Option<Arc<Page>>,
     pub scale:f32,
+    /// How much earlier the lines come, in milliseconds.
+    pub offset:i64,
+}
+impl LyricsPanel{
+    /// The line that is sung at `ms`.
+    fn line(&self,l:&lyrics::Lyrics,ms:u64)->Option<usize>{
+        crate::playback::active_line(l,ms.saturating_add_signed(self.offset))
+    }
 }
 
 /// One bounded sidecar worker at a time. Immediately clear displayed lyrics
@@ -422,7 +432,7 @@ impl MiniLyricsCache{
         }
         if self.worker.is_some(){ctx.request_repaint_after(Duration::from_millis(80));}
         LyricsPanel{open:true,local:true,loading:self.requested&&self.path.is_some()&&!self.ready,
-            can_load:self.path.is_some()&&(!self.requested||self.ready&&self.page.is_none()),page:self.page.clone(),scale:0.}
+            can_load:self.path.is_some()&&(!self.requested||self.ready&&self.page.is_none()),page:self.page.clone(),offset:0,scale:0.}
     }
 }
 type ArtPixels = (u32, u32, Vec<u8>);
@@ -507,7 +517,8 @@ impl MiniArtwork {
 }
 
 fn artwork_radius(a: Rect) -> f32 {
-    (a.width().min(a.height()) * 0.18).min(MINI_CORNER).max(0.)
+    let corner = if css::kde() { rust_glass::Breeze::RADIUS } else { MINI_CORNER };
+    (a.width().min(a.height()) * 0.18).min(corner).max(0.)
 }
 
 fn artwork_bounds(l: Layout) -> Rect {
@@ -588,7 +599,8 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->bool{
             false
         });
     };
-    let active=crate::playback::active_line(l,snapshot.position_ms);
+    let active=snapshot.lyrics.line(l,snapshot.position_ms);
+    let now_ms=snapshot.position_ms.saturating_add_signed(snapshot.lyrics.offset);
     let synced=l.sync_type!="UNSYNCED";
     let lines=&l.lines[..l.lines.len().min(2048)];
     let page_id=Arc::as_ptr(page.unwrap()) as usize;
@@ -616,7 +628,7 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->bool{
             for (i,line) in lines.iter().enumerate(){
                 let r=row(ui,heights[i]);
                 if !ui.clip.intersects(&r){continue;}
-                let on=synced&&active==Some(i);
+                let on=synced&&sung::is_line_active(l,i,active,now_ms);
                 let words=if line.words.trim().is_empty(){"· · ·"}else{line.words.as_str()};
                 let color=if !synced||on{WHITE}else{MUTED.fade(0.66)};
                 let layout=ui.layout_text(words,&style);
@@ -654,7 +666,7 @@ pub fn draw(
     let l=layout(compact);
     // The regular Mystify palette, custom CSS and device-local Glass
     // settings now feed the mini player exactly as they do the main shell.
-    background_bleed(ctx,glow,0x8056fa,64.);
+    if !snapshot.desktop {background_bleed(ctx,glow,0x8056fa,64.);}
     let cover=l.shape==MiniShape::Cover;
     let art=artwork_bounds(l);
     let radius=artwork_radius(art);
@@ -670,13 +682,16 @@ pub fn draw(
             artwork(ui,art.expand(bleed));
             // Feather one continuous scrim so no two antialiased edges meet.
             let shade=sub(compact,-bleed,compact.height()-188.,compact.width()+2.*bleed,188.+bleed);
+            // Dark text of a light look needs something light behind it.
+            let shadow=if css::light(){css::active().panel.unwrap_or(css::ON_ART)}else{Color::BLACK};
             let previous_mask=ui.mask;
             ui.mask=ui.painter().add_mask(shade,0.,false,rust_glass::paint::Feather{top:72.,..Default::default()});
-            ui.painter().gradient(shade,0.,Color::black(0.48),Color::black(0.94),vec2(0.,1.));
+            ui.painter().gradient(shade,0.,shadow.fade(0.48),shadow.fade(0.94),vec2(0.,1.));
             ui.mask=previous_mask;
             let mut p=ui.painter();
-            p.fill(l.restore,Corner::Capsule,Color::black(0.52));
-            p.fill(l.lyrics,Corner::Capsule,Color::black(0.52));
+            let behind=if css::light(){shadow.fade(0.8)}else{shadow.fade(0.52)};
+            p.fill(l.restore,Corner::Capsule,behind);
+            p.fill(l.lyrics,Corner::Capsule,behind);
         } else {
             let previous_mask=ui.mask;
             ui.mask=ui.painter().add_mask(art,radius,false,rust_glass::paint::Feather::default());
@@ -687,7 +702,7 @@ pub fn draw(
         let meta_artist=if snapshot.loading {tr("Loading track…")} else {&snapshot.artist};
         text(ui,l.title,&snapshot.title,if cover{18.}else{14.},Weight::Bold,if cover{WHITE}else{text_color()});
         text(ui,l.artist,meta_artist,if cover{13.}else{11.},Weight::Regular,
-            if cover{Color::white(0.86)}else{muted_color()});
+            if cover&&!css::light(){css::ON_ART.fade(0.86)}else{muted_color()});
         label_node(ui,"mini-title-label",l.title,&snapshot.title);
         label_node(ui,"mini-artist-label",l.artist,meta_artist);
         if icon(ui,"mini-restore",l.restore,Icon::ArrowsOut,tr("Restore window"),false) {
@@ -825,6 +840,12 @@ impl Desk {
     }
 
     pub fn mini_ui(&mut self,ctx:&mut Context,glow:ImageId,lyrics_open:bool)->Option<MiniAction>{
+        // KDE may change its colors and icons while only this window is open.
+        if css::kde() {
+            self.theme_step(ctx);
+            self.look.apply(ctx);
+            css::apply_to_context(ctx,ACCENT);
+        }
         let song=self.audio.now_playing.clone();
         let has_track=song.is_some();
         let caps=self.mini_caps();
@@ -852,9 +873,11 @@ impl Desk {
                     }
                 }else{self.v.mini_lyrics.clear();LyricsPanel{open:true,..Default::default()}};
                 panel.scale=scale;
+                panel.offset=song.as_ref().map_or(0,|t|self.extra.effective_lyric_offset(&t.uri));
                 panel
             };
         let snap=Snapshot {
+            desktop:self.desktop_background(ctx,false),
             track_key:song.as_ref().map(|t|format!("{}:{}",t.uri,self.audio.playback_generation)).unwrap_or_default(),
             title:song.as_ref().map(|t|t.title.clone()).unwrap_or_else(||tr("Nothing playing").into()),
             artist:song.as_ref().map(|t|t.artist_names.clone()).unwrap_or_default(),
@@ -1118,6 +1141,7 @@ mod tests {
             }}
             let cover=host.ctx.add_image(256,256,pixels);
             let mut app=Demo{glow,cover,actions:Vec::new(),snapshot:Snapshot {
+                desktop:false,
                 track_key:"synthetic:local:1".into(),
                 title:"Night Drive — Extended Mix".into(),artist:"Synthetic local fixture".into(),
                 playing:true,loading:false,has_track:true,can_toggle:true,can_previous:true,can_next:true,
@@ -1206,6 +1230,8 @@ mod tests {
         assert_eq!(timed.sync_type,"LINE_SYNCED");
         assert_eq!(timed.lines.iter().map(|l|l.start_ms).collect::<Vec<_>>(),vec![1000,3500,10000]);
         assert_eq!(crate::playback::active_line(&timed,4000),Some(1));
+        let line=|offset|LyricsPanel{offset,..Default::default()}.line(&timed,3400);
+        assert_eq!((line(0),line(200),line(-3000)),(Some(0),Some(1),None),"timing moves the lines here as well");
         let plain=lyrics::parse_lrc(false,b"Synthetic line A\nSynthetic line B").unwrap();
         assert_eq!(plain.sync_type,"UNSYNCED");
         assert!(crate::playback::active_line(&plain,5000).is_none());
@@ -1277,6 +1303,7 @@ mod tests {
 [00:20]A new day slowly starts";
             let page=Arc::new(Page::Lyrics(lyrics::parse_lrc(true,lines).unwrap()));
             let mut app=Demo{glow,actions:Vec::new(),snapshot:Snapshot{
+                desktop:false,
                 track_key:"synthetic:lyrics:1".into(),title:"Night Drive".into(),artist:"Original synthetic fixture".into(),
                 playing:true,loading:false,has_track:true,can_toggle:true,can_previous:true,can_next:true,
                 can_seek:true,can_volume:true,position_ms:1000,duration_ms:24000,volume:0.68,

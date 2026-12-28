@@ -35,6 +35,12 @@ pub fn show() {
     imp::push(Command::Show)
 }
 
+/// Plays the next song, for the button of a notification.
+#[cfg(target_os = "linux")]
+pub fn skip() {
+    imp::push(Command::Next)
+}
+
 pub fn next() -> Option<Command> {
     imp::next()
 }
@@ -109,7 +115,9 @@ mod imp {
     use zbus::interface;
     use zbus::zvariant::{OwnedObjectPath, OwnedValue, Str, Value};
 
-    const BUS_NAME: &str = "org.kde.StatusNotifierItem.mystify";
+    const BUS_NAME: &str = "org.kde.StatusNotifierItem.penguify";
+    /// The original uses the same data folder, so it may be the one that is running.
+    const ORIGINAL_BUS_NAME: &str = "org.kde.StatusNotifierItem.mystify";
     const ITEM_PATH: &str = "/StatusNotifierItem";
     const ITEM: &str = "org.kde.StatusNotifierItem";
     const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -140,7 +148,7 @@ mod imp {
     fn tip() -> String {
         TIP.lock()
             .map(|s| s.clone())
-            .unwrap_or_else(|_| "Mystify".into())
+            .unwrap_or_else(|_| crate::i18n::NAME.into())
     }
 
     fn icon_pixmap() -> Vec<Pixmap> {
@@ -171,11 +179,11 @@ mod imp {
         }
         #[zbus(property)]
         fn id(&self) -> String {
-            "mystify".into()
+            crate::i18n::ID.into()
         }
         #[zbus(property)]
         fn title(&self) -> String {
-            "Mystify".into()
+            crate::i18n::NAME.into()
         }
         #[zbus(property)]
         fn status(&self) -> String {
@@ -191,7 +199,7 @@ mod imp {
         }
         #[zbus(property)]
         fn icon_name(&self) -> String {
-            "mystify".into()
+            crate::i18n::ID.into()
         }
         #[zbus(property)]
         fn icon_pixmap(&self) -> Vec<Pixmap> {
@@ -220,7 +228,7 @@ mod imp {
         #[zbus(property)]
         fn tool_tip(&self) -> (String, Vec<Pixmap>, String, String) {
             let t = tip();
-            ("mystify".into(), icon_pixmap(), t.clone(), t)
+            (crate::i18n::ID.into(), icon_pixmap(), t.clone(), t)
         }
         #[zbus(property)]
         fn item_is_menu(&self) -> bool {
@@ -243,6 +251,19 @@ mod imp {
                 push(Command::Show)
             }
             stays
+        }
+        /// Like `raise`, with a Spotify link to open and the token that lets the window come to
+        /// the front. Either may be empty.
+        fn open(&self, link: String, token: String) -> bool {
+            crate::linux::focus::keep(token);
+            if let Some(link) = crate::linux::clean_link(&link) {
+                crate::linux::keep_link(link);
+            }
+            self.raise()
+        }
+        /// KDE sends this right before a click on the icon.
+        fn provide_xdg_activation_token(&self, token: String) {
+            crate::linux::focus::keep(token);
         }
     }
 
@@ -404,12 +425,19 @@ mod imp {
         }
     }
 
-    /// Shows the window of the Mystify that is already running.
+    /// Shows the window of the player that is already running.
     pub fn raise_running() -> bool {
+        let open = |conn: &zbus::blocking::Connection| {
+            let what = (crate::linux::started_with().unwrap_or_default(), crate::linux::focus::own_token());
+            conn.call_method(Some(BUS_NAME), ITEM_PATH, Some(ITEM), "Open", &what)
+        };
+        let raise = |conn: &zbus::blocking::Connection| {
+            conn.call_method(Some(ORIGINAL_BUS_NAME), ITEM_PATH, Some(ITEM), "Raise", &())
+        };
+        let done = |reply: zbus::Result<zbus::Message>| reply.is_ok_and(|r| r.body().deserialize().unwrap_or(false));
         zbus::blocking::connection::Builder::session()
             .and_then(|b| b.method_timeout(Duration::from_secs(1)).build())
-            .and_then(|conn| conn.call_method(Some(BUS_NAME), ITEM_PATH, Some(ITEM), "Raise", &()))
-            .is_ok_and(|reply| reply.body().deserialize().unwrap_or(false))
+            .is_ok_and(|conn| done(open(&conn)) || done(raise(&conn)))
     }
 
     pub fn init(_window: std::sync::Arc<rust_glass::winit::window::Window>) {
@@ -781,8 +809,9 @@ mod imp {
                     PostMessageW, RegisterWindowMessageW, SendMessageTimeoutW, SendMessageW,
                     SetForegroundWindow, TrackPopupMenu, HICON, ICON_SMALL, IDI_APPLICATION,
                     MF_SEPARATOR, MF_STRING, SMTO_ABORTIFHUNG, TPM_BOTTOMALIGN, TPM_RETURNCMD,
-                    TPM_RIGHTBUTTON, WM_CLOSE, WM_COMMAND, WM_GETICON, WM_LBUTTONDBLCLK,
-                    WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_RBUTTONUP,
+                    TPM_RIGHTBUTTON, WM_CLOSE, WM_COMMAND, WM_DPICHANGED, WM_ENTERSIZEMOVE,
+                    WM_EXITSIZEMOVE, WM_GETICON, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCDESTROY,
+                    WM_NULL, WM_RBUTTONUP, WM_WINDOWPOSCHANGED,
                 },
             },
         },
@@ -995,6 +1024,19 @@ mod imp {
         if taskbar != 0 && msg == taskbar {
             ACTIVE.store(add_icon(), Ordering::Relaxed);
             return LRESULT(0);
+        }
+        if msg == WM_ENTERSIZEMOVE {
+            thumbnail::enter_size_move();
+        }
+        if msg == WM_EXITSIZEMOVE {
+            let res = DefSubclassProc(window, msg, wp, lp);
+            thumbnail::exit_size_move(window);
+            return res;
+        }
+        if msg == WM_DPICHANGED || msg == WM_WINDOWPOSCHANGED {
+            let res = DefSubclassProc(window, msg, wp, lp);
+            thumbnail::sync_monitor(window);
+            return res;
         }
         if msg == WM_NCDESTROY {
             thumbnail::reset();

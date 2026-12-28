@@ -357,6 +357,7 @@ impl Publisher {
                         let (provider, index) = match n.source {
                             UpcomingSource::UserQueue(i) => ("queue", i),
                             UpcomingSource::Context(i) => ("context", i),
+                            UpcomingSource::SmartShuffle(i) => ("smart_shuffle", i),
                             UpcomingSource::Autoplay(i) => ("autoplay", i),
                         };
                         provided(&n.track, provider, index)

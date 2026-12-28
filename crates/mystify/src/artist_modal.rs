@@ -144,7 +144,7 @@ impl Desk {
                     ("artist-beta-text", idx),
                     sub(b, 30., 0., text_w, h),
                     |ui| {
-                        ui.styled_text(line, TextStyle::new(13.5).wrap(text_w), MUTED);
+                        ui.styled_text(line, TextStyle::new(13.5).wrap(text_w), muted_color());
                     },
                 );
                 if idx + 1 < count {
@@ -173,7 +173,7 @@ impl Desk {
                 MUTED,
             );
         } else if !p.bio.is_empty() {
-            ui.styled_text(&p.bio, TextStyle::new(14.).wrap(width), MUTED);
+            ui.styled_text(&p.bio, TextStyle::new(14.).wrap(width), muted_color());
         }
         if p.bio_type.eq_ignore_ascii_case("AUTOBIOGRAPHY") {
             ui.space(6.);
@@ -269,7 +269,7 @@ impl Desk {
                 };
                 let b = row(ui, 36.);
                 let (r, h) = hit(ui, ("artist-social", &link.url), b, &label);
-                let c = WHITE.lerp(accent_color(), h);
+                let c = text_color().lerp(accent_color(), h);
                 self.modal_social_glyph(ui, sub(b, 0., 5., 24., 24.), &link.name, c);
                 text(
                     ui,
@@ -369,14 +369,17 @@ impl Desk {
             .show(ctx, |ui| {
                 ui.opacity = t;
                 let full = ui.available();
-                ui.painter().gradient(
-                    full,
-                    30.,
-                    Color::hex(0x17161e).fade(0.78),
-                    Color::hex(0x050507).fade(0.86),
-                    vec2(0.18, 1.),
-                );
-                ui.painter().stroke(full, 30., 1., Color::white(0.14));
+                // In KDE it is a window like any other, light with light colors.
+                if !css::kde() {
+                    ui.painter().gradient(
+                        full,
+                        30.,
+                        Color::hex(0x17161e).fade(0.78),
+                        Color::hex(0x050507).fade(0.86),
+                        vec2(0.18, 1.),
+                    );
+                    ui.painter().stroke(full, 30., 1., Color::white(0.14));
+                }
                 let route = Route::item(&m.uri);
                 let page = self.pages.get(&route).cloned();
                 let artist = match page.as_deref() {

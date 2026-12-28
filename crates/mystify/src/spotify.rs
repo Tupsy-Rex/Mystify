@@ -2,6 +2,7 @@
 //! the player along the bottom. Pages, menus and dialogs are shared with the glass version and look
 //! at [`css::spotify`] where they differ.
 use super::*;
+use css::Part;
 use menus::Menu;
 use pages::Head;
 use rust_glass::{geometry::lerp, paint::Feather};
@@ -9,6 +10,8 @@ use shell::{PAGE_MIN, RAIL, SLIDE};
 
 const TOP: f32 = 64.;
 const BAR: f32 = 80.;
+/// The tool bar of the KDE version.
+const TOOLS: f32 = 48.;
 /// From the edge of the page panel to what is on it.
 pub const SIDE: f32 = 24.;
 /// The panels. Themes change them, like the two below.
@@ -29,10 +32,46 @@ pub fn head_cover(w: f32) -> f32 {
     // of the layout (the window supplies the larger interface points).
     if w < 600. { 115. } else if w < 860. { 162. } else { 208. }
 }
-fn slab(id: &str, a: Rect, radius: f32, has_bg: bool) -> Panel {
-    let tint = if has_bg { panel_color().fade(0.70) } else { panel_color() };
-    let plain = Material { tint: Some(tint), shadow: 0., ..Material::REGULAR };
-    Panel::new(id, a).padding(0.).corner(radius).material(plain)
+/// A panel that `face` paints, since flat glass is opaque and has small corners.
+fn slab(id: &str, a: Rect) -> Panel {
+    let clear = Material { tint: None, shadow: 0., glass_tint_response: 0., ..Material::REGULAR };
+    Panel::new(id, a).padding(0.).material(clear)
+}
+fn face(ui: &mut Ui, a: Rect, radius: f32, has_bg: bool) {
+    let mut p = ui.painter();
+    p.fill(a, radius, css::side().unwrap_or_else(panel_color).fade(if has_bg { 0.7 } else { 1. }));
+    outline(&mut p, a, radius, 1.);
+}
+
+/// The line that a theme draws around panels.
+fn outline(p: &mut rust_glass::paint::Painter, a: Rect, radius: f32, shown: f32) {
+    if let Some(line) = css::active().panel_border {
+        p.stroke(a, radius, 1., line.fade(shown));
+    }
+}
+
+/// The panel around the player, inside the room it has.
+fn player_frame(bar: Rect, gap: f32, top: bool) -> Rect {
+    let (above, below) = if top { (0., gap) } else { (gap, gap.min(6.)) };
+    Rect { min: bar.min + vec2(gap, above), max: bar.max - vec2(gap, below) }
+}
+/// A name that interrupts the upper line of a panel.
+fn panel_title(ctx: &mut Context, a: Rect, name: &str, shown: f32) {
+    if name.is_empty() || shown < 0.01 {
+        return;
+    }
+    let name = css::cased(name);
+    let w = ctx.measure(&name, 12., Weight::Semibold).x.min(a.width() - 40.);
+    let b = rect(a.left() + 14., a.top() - 8., w + 12., 16.);
+    let line = css::active().panel_border.unwrap_or(accent_color());
+    // Above the panel, whose edge it covers.
+    let id = Id::new(("panel-title", a.left() as i32, a.top() as i32));
+    let layer = ctx.layer(id, Order::Bar);
+    let mut ui = Ui::new(ctx, layer, id, b);
+    ui.clip = b;
+    ui.opacity = shown;
+    ui.painter().fill(b, 0., css::active().bg_top.unwrap_or(Color::BLACK));
+    text(&mut ui, b.shrink2(vec2(6., 0.)), &name, 12., Weight::Semibold, line.lerp(accent_color(), 0.6))
 }
 
 impl Desk {
@@ -45,9 +84,9 @@ impl Desk {
         let song = self.audio.now_playing.clone();
         let mix_editor = self.mixer.editor.is_some();
         let (mix_t, mix_full) = if mix_editor { self.mix_panel_motion(ctx) } else { (0., 0.) };
-        // Lyrics take the place of the page, everything else opens next to it.
+        // Lyrics take the place of the page, everything else opens next to it (so both can stay open).
         let pane_mode = !mix_editor && !matches!(self.v.pane, Pane::None | Pane::Lyrics);
-        let lyrics_mode = !mix_editor && self.v.pane == Pane::Lyrics;
+        let lyrics_mode = !mix_editor && (self.v.lyrics_open || self.v.pane == Pane::Lyrics);
         if pane_mode {
             self.v.last_pane = self.v.pane;
         }
@@ -66,7 +105,10 @@ impl Desk {
         let pane = slide(ctx, "inspector", pane_mode);
         let expand = slide(ctx, "expand", self.v.expanded);
 
-        let (top, bottom) = (strip + TOP, s.bottom() - BAR);
+        let tools = if css::kde() { TOOLS } else { TOP };
+        let theme = css::active();
+        let player_top = theme.parts.get(Part::Player) == 1;
+        let (top, bottom) = if player_top { (strip + tools + BAR, s.bottom() - gap) } else { (strip + tools, s.bottom() - BAR) };
         let h = bottom - top;
         let shelf_w = lerp(self.library_width(room), RAIL, fold);
         let full_page = mix_editor && mix_full >= 0.999;
@@ -80,51 +122,67 @@ impl Desk {
         };
         let shelf = if auto_hide {
             rect(gap - (shelf_w + gap + 8.) * (1. - hover_t), top, shelf_w, h)
+        } else if self.library_on_right() {
+            rect(s.right() - gap - shelf_w, top, shelf_w, h)
         } else {
             rect(gap, top, shelf_w, h)
+        };
+        // Where the panels next to the library end on the right, and where the page starts.
+        let (end, start) = if self.library_on_right() {
+            (s.right() - (shelf_w + gap) * (1. - expand), gap)
+        } else {
+            (s.right(), if auto_hide { gap } else { shelf.right() + gap })
         };
         // Without room for a page next to it the side panel lies on top of the page.
         let covers = s.width() - RAIL - side_w - 4. * gap < PAGE_MIN;
         let side_top = lerp(top, strip + gap, expand);
-        let side = Rect { min: vec2(s.right() - (side_w + gap) * pane, side_top), max: vec2(s.right() - (side_w + gap) * pane + side_w, lerp(bottom, s.bottom() - gap, expand)) };
-        let max_mix = (s.width() - (if auto_hide { gap } else { shelf.right() }) - 3. * gap - 310.).clamp(296., 560.);
+        let side = Rect { min: vec2(end - (side_w + gap) * pane, side_top), max: vec2(end - (side_w + gap) * pane + side_w, lerp(bottom, s.bottom() - gap, expand)) };
+        let max_mix = (s.width() - (if auto_hide { gap } else { gap + shelf_w }) - 3. * gap - 310.).clamp(296., 560.);
         let panel_w = self.mixer.panel_width.unwrap_or(s.width() * 0.23).clamp(296., max_mix);
         let base_mix = Rect {
-            min: vec2(s.right() - gap - panel_w * mix_t, top),
-            max: vec2(s.right() - gap, bottom),
+            min: vec2(end - gap - panel_w * mix_t, top),
+            max: vec2(end - gap, bottom),
         };
         let full_mix = Rect { min: vec2(gap, top), max: vec2(s.right() - gap, bottom) };
         let mix_rect = Rect {
             min: vec2(lerp(base_mix.min.x, full_mix.min.x, mix_full), lerp(base_mix.min.y, full_mix.min.y, mix_full)),
             max: vec2(lerp(base_mix.max.x, full_mix.max.x, mix_full), lerp(base_mix.max.y, full_mix.max.y, mix_full)),
         };
-        let overlay = mix_editor && base_mix.left() - (if auto_hide { gap } else { shelf.right() }) - 2. * gap < 310.;
-        let right = if full_page || overlay {
+        let overlay = mix_editor && base_mix.left() - (if auto_hide { gap } else { start - gap }) - 2. * gap < 310.;
+        let right = if full_page {
             s.right()
+        } else if overlay {
+            end
         } else if mix_editor {
             base_mix.left()
         } else if covers {
-            s.right()
+            end
         } else {
             side.left()
         };
-        let main = Rect { min: vec2(if auto_hide { gap } else { shelf.right() + gap }, top), max: vec2(right - gap, bottom) };
+        let main = Rect { min: vec2(start, top), max: vec2(right - gap, bottom) };
         let list_find = self.v.playlist_find_open && self.can_find() && expand < 0.5 && !full_page && !lyrics_mode;
         let list_find_w = (main.width() - 2. * SIDE).clamp(240., 400.);
         let list_find_rect = rect(main.right() - list_find_w - SIDE, main.top() + 12., list_find_w, 44.);
         self.v.floating = [
-            Rect { min: vec2(0., bottom), max: s.max },
+            if player_top { rect(0., strip + TOP, s.width(), BAR) } else { Rect { min: vec2(0., bottom), max: s.max } },
             if covers && pane_mode && !mix_editor { side } else { Rect::default() },
             if list_find { list_find_rect } else { Rect::default() },
             if auto_hide && hover_t > 0.05 { shelf } else { Rect::default() },
         ];
 
         let has_bg = self.has_background();
+        if css::kde() && !has_bg {
+            // It shows through the gaps, as the lines between tool bar, panels and player.
+            let line = css::breeze().map_or(Color::TRANSPARENT, |b| b.border);
+            ctx.background().fill(rect(0., top - 1., s.width(), h + 2.), 0., line);
+        }
         if expand < 0.999 {
-            self.top_bar(ctx, rect(0., strip, s.width(), TOP), 1. - expand);
+            self.top_bar(ctx, rect(0., strip, s.width(), tools), 1. - expand);
             if !full_page && !auto_hide {
-                slab("library", shelf, t.radius, has_bg).presence(1. - expand).show(ctx, |ui| {
+                slab("library", shelf).presence(1. - expand).show(ctx, |ui| {
                     ui.clip = ui.clip.intersect(shelf);
+                    face(ui, shelf, t.radius, has_bg);
                     if fold > 0.5 { self.spotify_rail(ui) } else { self.spotify_shelf(ui) }
                 });
                 self.library_edge(ctx, shelf, edge, room);
@@ -156,7 +214,8 @@ impl Desk {
         }
         if auto_hide {
             if hover_t > 0.005 {
-                let tint = if has_bg { panel_color().fade(0.92) } else { panel_color() };
+                let side = css::side().unwrap_or_else(panel_color);
+                let tint = if has_bg { side.fade(0.92) } else { side };
                 let elevated = Material { tint: Some(tint), shadow: 18., ..Material::REGULAR };
                 Panel::new("library", shelf)
                     .padding(0.)
@@ -166,6 +225,7 @@ impl Desk {
                     .presence(hover_t * (1. - expand))
                     .show(ctx, |ui| {
                         ui.clip = ui.clip.intersect(shelf);
+                        outline(&mut ui.painter(), shelf, t.radius, 1.);
                         if fold > 0.5 { self.spotify_rail(ui) } else { self.spotify_shelf(ui) }
                     });
             } else {
@@ -180,14 +240,15 @@ impl Desk {
                 let r = ctx.interact(Id::new("mix-resize"), handle, s, layer, Sense::Drag);
                 if r.hovered || r.held {
                     ctx.cursor = rust_glass::context::Cursor::ResizeHorizontal;
-                    ctx.painter(layer, s).fill(handle.shrink2(vec2((gap - 3.) / 2., 8.)), 2., Color::white(0.38));
+                    ctx.painter(layer, s).fill(handle.shrink2(vec2((gap - 3.) / 2., 8.)), 2., tone(0.38));
                 }
                 if r.held && !r.pressed {
                     self.mixer.panel_width = Some((panel_w - r.delta.x).clamp(296., max_mix));
                 }
             }
-            slab("mix-panel", mix_rect, t.radius, has_bg).presence(mix_t).padding(0.).show(ctx, |ui| {
+            slab("mix-panel", mix_rect).presence(mix_t).padding(0.).show(ctx, |ui| {
                 ui.clip = ui.clip.intersect(mix_rect);
+                face(ui, mix_rect, t.radius, has_bg);
                 self.spotify_mix_editor(ui);
             });
         }
@@ -196,7 +257,12 @@ impl Desk {
             region(ctx, "player", bar, |ui| {
                 ui.opacity = 1. - expand;
                 if has_bg {
-                    ui.painter().fill(bar, 0., Color::black(0.38));
+                    ui.painter().fill(bar, 0., css::bar_veil(0.38));
+                }
+                if theme.parts.get(Part::PlayerFrame) == 1 {
+                    let a = player_frame(bar, gap, player_top);
+                    ui.painter().fill(a, t.radius, panel_color());
+                    outline(&mut ui.painter(), a, t.radius, 1.);
                 }
                 self.spotify_bar(ui, bar)
             });
@@ -208,7 +274,42 @@ impl Desk {
             self.stage(ctx, Rect { min: vec2(SIDE, strip + 16.), max: vec2(right - SIDE, s.bottom() - 16.) }, expand)
         }
         if pane > 0.001 && !mix_editor {
-            slab("inspector", side, t.radius, has_bg).show(ctx, |ui| self.side_panel(ui));
+            slab("inspector", side).show(ctx, |ui| {
+                // It slides out from the library when that is on the right.
+                ui.clip = ui.clip.intersect(Rect { min: side.min, max: vec2(end, side.bottom()) });
+                face(ui, side, t.radius, has_bg);
+                self.side_panel(ui)
+            });
+        }
+        if theme.parts.get(Part::PanelTitles) == 1 {
+            let page = match &self.route {
+                Route::Home(_) => tr("Home"),
+                Route::Search(_) => tr("Search"),
+                Route::Settings => tr("Settings"),
+                Route::Lyrics(_) => tr("Lyrics"),
+                route => match self.pages.get(route).map(AsRef::as_ref) {
+                    Some(Page::Album(_)) => tr("Album"),
+                    Some(Page::Artist(_)) => tr("Artist"),
+                    Some(Page::List(_)) => tr("Playlist"),
+                    _ => "",
+                },
+            };
+            let pane_name = match self.v.last_pane {
+                Pane::Queue => tr("Queue"),
+                Pane::Details => tr("Details"),
+                Pane::Connect | Pane::AudioOutput => tr("Devices"),
+                _ => "",
+            };
+            let player = if theme.parts.get(Part::PlayerFrame) == 1 { tr("Now playing") } else { "" };
+            let shown = 1. - expand;
+            for (a, name, shown) in [
+                (shelf, if fold > 0.5 || full_page { "" } else { tr("Library") }, shown * hover_t),
+                (main, if full_page { "" } else if lyrics_mode { tr("Lyrics") } else { page }, shown),
+                (side, if mix_editor { "" } else { pane_name }, pane * shown),
+                (player_frame(self.v.floating[0], gap, player_top), player, shown),
+            ] {
+                panel_title(ctx, a, name, shown);
+            }
         }
         self.inspector_edge(ctx, side, inspector_r.filter(|_| pane > 0.99 && !covers), inspector_room);
         self.playlist_find_bar(ctx, list_find_rect, list_find, 1.);
@@ -220,6 +321,10 @@ impl Desk {
     pub fn cover_color(&self, art: Option<(&ImageSet, Option<u32>)>) -> Color {
         let hex = art.and_then(|(art, color)| color.or_else(|| self.art.color(art))).unwrap_or(0x535353);
         let (hue, sat, value) = Color::hex(hex).to_hsv();
+        if css::kde_light() {
+            // Dark text lies on it there.
+            return Color::from_hsv(hue, sat * 0.42, 0.88);
+        }
         Color::from_hsv(hue, sat, value.clamp(0.25, 0.62))
     }
     /// Compact sticky title bar that fades in over the page as a profile scrolls.
@@ -280,13 +385,16 @@ impl Desk {
         };
         let home = matches!(self.route, Route::Home(_));
         let (tint, head) = match (art, page.as_deref()) {
-            (Some(_), Some(p)) if p.playback().is_some_and(|p| p.1 == LIKED) => (Color::hex(0x5038a0), SIDE * 2. + head_cover(a.width() - 2. * SIDE)),
+            (Some(_), Some(p)) if p.playback().is_some_and(|p| p.1 == LIKED) => (if css::kde_light() { Color::hex(0xc9bff0) } else { Color::hex(0x5038a0) }, SIDE * 2. + head_cover(a.width() - 2. * SIDE)),
             (Some(art), Some(p)) => (self.cover_color(Some((art, p.color()))), SIDE * 2. + head_cover(a.width() - 2. * SIDE)),
             _ if home => (self.cover_color(self.audio.now_playing.as_ref().map(|t| (&t.art, t.color))).lerp(panel_color(), 0.45), 0.),
             _ => (panel_color(), 0.),
         };
         let mut channel = |n: u8, v: f32| ctx.animate(Id::new(("page-tint", n)), v, Tuning::SMOOTH);
         let tint = Color::rgb(channel(0, tint.r), channel(1, tint.g), channel(2, tint.b));
+        // Dark text needs a pale one, as the colors of covers already are in KDE.
+        let kept = css::active().page_tint.unwrap_or(1.) * if css::light() && !css::kde() { 0.4 } else { 1. };
+        let tint = panel_color().lerp(tint, kept);
         let scrolled = self.v.page_scroll;
         let panel_alpha = shown * if self.has_background() { 0.68 } else { 1. };
         // In the background, which is below the page whichever of the two was drawn first.
@@ -308,53 +416,65 @@ impl Desk {
                     p.gradient(b, 0., from.fade(panel_alpha), to.fade(panel_alpha), vec2(0., 1.))
                 }
             };
-            let half = tint.lerp(css::active().bg_top.unwrap_or(Color::BLACK), 0.5);
+            let half = tint.lerp(css::active().bg_top.unwrap_or(Color::BLACK), 0.5 * kept);
             if matches!(page.as_deref(), Some(Page::User(_))) && head > 0. {
                 // Spotify's profile header is a grey gradient that ends in a sharp edge,
                 // with the dark page colour fading in below it.
                 let header = SIDE + 6. + head_cover(a.width() - 2. * SIDE) + 22.;
                 shade(0., header, hover_color().lerp(Color::WHITE, 0.207), hover_color());
                 shade(header, 230., raised_color(), panel_color());
+            } else if kept <= 0. {
+                // The panel is all there is.
             } else if head > 0. {
                 shade(0., head + 1., tint, half);
                 shade(head, 233., half, panel_color())
             } else {
                 shade(0., 332., tint, panel_color())
             }
-        })
+        });
+        outline(&mut p, a, radius, shown);
     }
     fn top_bar(&mut self, ctx: &mut Context, a: Rect, shown: f32) {
         let has_bg = self.has_background();
         region(ctx, "top-bar", a, |ui| {
             ui.opacity = shown;
             if has_bg {
-                ui.painter().fill(a, 0., Color::black(0.32));
+                // Up to the edge of the window, whose buttons are above it.
+                let a = Rect { min: vec2(a.left(), ui.ctx.screen.top()), max: a.max };
+                ui.painter().fill(a, 0., css::bar_veil(0.32));
             }
             let w = a.width();
-            self.history_buttons(ui, sub(a, 12., 16., 72., 32.));
+            // Height of the search, where it begins, and how much higher the icons are than usual.
+            let kde = css::kde();
+            let (tall, y, up) = if kde { (34., 7., 8.) } else { (48., 8., 0.) };
+            self.history_buttons(ui, sub(a, 12., 16. - up, 72., 32.));
             let field = (w * 0.36).clamp(220., 474.);
             let x = ((w - field - 56.) * 0.5).max(96.);
-            let b = sub(a, x, 8., 48., 48.);
+            let b = sub(a, x + 48. - tall, y, tall, tall);
             let (r, h) = hit(ui, "Home", b, tr("Home"));
             let on = matches!(self.route, Route::Home(_));
-            ui.painter().fill(b.expand(h), Corner::Capsule, raised_color().lerp(hover_color(), h));
-            ui.painter().icon(b.center(), 24., Icon::Home, if on { text_color() } else { muted_color().lerp(text_color(), h) });
+            if kde {
+                tool_button(&mut ui.painter(), b, h, on as u8 as f32, 0.)
+            } else {
+                ui.painter().fill(b.expand(h), Corner::Capsule, raised_color().lerp(hover_color(), h));
+            }
+            ui.painter().icon(b.center(), if kde { 22. } else { 24. }, Icon::Home, if on || kde { text_color() } else { muted_color().lerp(text_color(), h) });
             if r.clicked() {
                 self.visit(Route::home())
             }
-            ui.in_rect("find", sub(a, x + 56., 8., field, 48.), |ui| {
-                let usual = std::mem::replace(&mut ui.ctx.theme.control_height, 48.);
+            ui.in_rect("find", sub(a, x + 56., y, field, tall), |ui| {
+                let usual = std::mem::replace(&mut ui.ctx.theme.control_height, tall);
                 self.search_box(ui, field, tr("What do you want to play?"));
                 ui.ctx.theme.control_height = usual
             });
             let right_of_search = x + 56. + field;
             let mut x = w - 44.;
-            self.me(ui, sub(a, x, 16., 32., 32.));
+            self.me(ui, sub(a, x, 16. - up, 32., 32.));
             x -= 40.;
             if icon(
                 ui,
                 "friends-toggle",
-                sub(a, x, 14., 36., 36.),
+                sub(a, x, 14. - up, 36., 36.),
                 Icon::User,
                 tr("Listening activity"),
                 self.v.pane == Pane::Friends,
@@ -364,15 +484,15 @@ impl Desk {
             for (i, label, route, on) in [
                 (Icon::Layers, "Extensions", Route::extensions(), matches!(self.route, Route::Extensions(_))),
                 (Icon::Folder, "Local files", Route::Files, self.route == Route::Files),
-                (Icon::Clock, "Recents", Route::Recents(0), matches!(self.route, Route::Recents(_))),
+                (Icon::Clock, "History", Route::Listening, self.route == Route::Listening),
             ] {
                 x -= 40.;
-                if icon(ui, label, sub(a, x, 14., 36., 36.), i, tr(label), on) {
+                if icon(ui, label, sub(a, x, 14. - up, 36., 36.), i, tr(label), on) {
                     self.visit(route)
                 }
             }
             x -= 42.;
-            self.dj_button(sub(a, x, 14., 36., 36.));
+            self.dj_button(sub(a, x, 14. - up, 36., 36.));
             // As many as fit next to the search. All of them are in the menu of the player as well.
             for b in self.extensions.buttons().into_iter().filter(|b| b.place == extensions::Place::Topbar) {
                 x -= 40.;
@@ -380,7 +500,7 @@ impl Desk {
                     break;
                 }
                 let old = std::mem::replace(&mut ui.enabled, !b.disabled);
-                if icon(ui, ("extension", b.run, b.id), sub(a, x, 14., 36., 36.), b.icon, &b.label, b.active) {
+                if icon(ui, ("extension", b.run, b.id), sub(a, x, 14. - up, 36., 36.), b.icon, &b.label, b.active) {
                     self.extensions.press(b.run, b.id)
                 }
                 ui.enabled = old
@@ -477,11 +597,14 @@ impl Desk {
         let color = self.cover_color(Some((&song.art, song.color)));
         region(ctx, "lyrics-page", a, |ui| {
             ui.opacity = shown;
-            ui.painter().fill(a, 8., color);
+            ui.painter().fill(a, if css::kde() { 0. } else { 8. }, color);
             let pad = if a.width() < 700. { 24. } else { 64. };
             self.verse(ui, a.shrink2(vec2(pad, 16.)), song, self.audio.position_ms, true);
             if icon(ui, "close-lyrics", sub(a, a.width() - 48., 12., 36., 36.), Icon::Close, tr("Close panel"), false) {
-                self.v.pane = Pane::None
+                self.v.lyrics_open = false;
+                if self.v.pane == Pane::Lyrics {
+                    self.v.pane = Pane::None
+                }
             }
         })
     }
@@ -529,6 +652,7 @@ impl Desk {
     /// Cover, kind and name of a page, the name as large as it fits. Returns the `below` points
     /// under the name.
     pub fn poster(&mut self, ui: &mut Ui, (art, round, fallback): (&ImageSet, bool, Icon), kind: &str, title: &str, verified: bool, below: f32) -> Rect {
+        let title = &*css::cased(title);
         let z = head_cover(ui.available_width());
         let a = row(ui, z);
         self.hero_cover(ui, sub(a, 0., 0., z, z), art, round, fallback);

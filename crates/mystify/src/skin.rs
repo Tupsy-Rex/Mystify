@@ -5,7 +5,7 @@ use super::*;
 fn preview(ui: &mut Ui, a: Rect, skin: Skin) {
     let k = a.width() / 100.;
     let at = |x: f32, y: f32, w: f32, h: f32| sub(a, x * k, y * k, w * k, h * k);
-    let line = Color::white(0.32);
+    let line = css::ON_ART.fade(0.32);
     let mut p = ui.painter();
     match skin {
         Skin::Spotify => {
@@ -17,7 +17,7 @@ fn preview(ui: &mut Ui, a: Rect, skin: Skin) {
             p.fill(at(24., 9., 74., 40.), 3., panel);
             p.gradient(at(24., 9., 74., 22.), 3., Color::hex(0x3f6db5), panel, vec2(0., 1.));
             p.fill(at(28., 13., 13., 13.), 2., Color::hex(0x8fb4e8));
-            p.fill(at(44., 19., 30., 5.), 2., Color::WHITE);
+            p.fill(at(44., 19., 30., 5.), 2., css::ON_ART);
             p.fill(at(28., 29., 5., 5.), Corner::Capsule, Color::hex(0x1ed760));
             for n in 0..3 {
                 p.fill(at(28., 37. + n as f32 * 4., 40., 1.4), 1., line);
@@ -27,51 +27,116 @@ fn preview(ui: &mut Ui, a: Rect, skin: Skin) {
                 p.fill(at(11., 13.8 + n as f32 * 7., 8., 1.4), 1., line);
             }
             p.fill(at(36., 55.5, 28., 1.), 1., line);
-            p.fill(at(48., 50.7, 3.6, 3.6), Corner::Capsule, Color::WHITE);
+            p.fill(at(48., 50.7, 3.6, 3.6), Corner::Capsule, css::ON_ART);
             p.fill(at(3., 51., 6., 6.), 1.5, Color::hex(0x8fb4e8));
         }
+        Skin::Kde => {
+            let c = css::KdeColors::BREEZE_DARK;
+            p.fill(a, 4., c.header);
+            // The title bar of the desktop.
+            p.fill(at(0., 0., 100., 5.), 4., c.button);
+            for n in 0..3 {
+                p.fill(at(86. + n as f32 * 4., 1.4, 2.2, 2.2), Corner::Capsule, c.muted);
+            }
+            p.fill(at(34., 6.4, 30., 4.), 1., c.border());
+            p.fill(at(34.4, 6.8, 29.2, 3.2), 0.8, c.view);
+            p.fill(at(0., 11.4, 100., 39.2), 0., c.border());
+            p.fill(at(0., 12., 22., 38.), 0., c.window);
+            p.fill(at(22.6, 12., 77.4, 38.), 0., c.view);
+            for n in 0..4 {
+                p.fill(at(4., 15. + n as f32 * 7.6, 4.6, 4.6), 0.8, c.accent.fade(0.8));
+                p.fill(at(11., 16.6 + n as f32 * 7.6, 8., 1.4), 0.7, line);
+            }
+            p.fill(at(28., 15.5, 13., 13.), 1.2, c.accent);
+            p.fill(at(44., 20., 28., 4.), 1., c.text);
+            p.fill(at(28., 31.5, 5., 5.), 1., c.accent);
+            for n in 0..2 {
+                p.fill(at(28., 39.5 + n as f32 * 4., 50., 1.4), 0.7, line);
+            }
+            p.fill(at(30., 55.3, 40., 1.4), Corner::Capsule, c.button);
+            p.fill(at(30., 55.3, 18., 1.4), Corner::Capsule, c.accent);
+            p.fill(at(46., 54., 4., 4.), Corner::Capsule, c.text);
+        }
         Skin::Glass => {
-            let glass = Color::white(0.15);
+            let glass = css::ON_ART.fade(0.15);
             p.gradient(a, 6., Color::hex(0x6d55b8), Color::hex(0x1b1a3a), vec2(0.4, 1.));
             p.fill(at(3., 4., 22., 51.), 5., glass);
             p.fill(at(30., 7., 13., 13.), 3., Color::hex(0xe7beff));
-            p.fill(at(46., 9., 28., 4.), 2., Color::WHITE);
+            p.fill(at(46., 9., 28., 4.), 2., css::ON_ART);
             for n in 0..5 {
                 p.fill(at(30., 24. + n as f32 * 4.4, 50., 1.4), 1., line);
-                p.fill(at(6., 9. + n as f32 * 8., 5., 5.), 1.5, Color::white(0.24));
+                p.fill(at(6., 9. + n as f32 * 8., 5., 5.), 1.5, css::ON_ART.fade(0.24));
                 p.fill(at(13., 10.8 + n as f32 * 8., 9., 1.4), 1., line);
             }
-            p.fill(at(34., 45., 58., 9.), Corner::Capsule, Color::white(0.24));
+            p.fill(at(34., 45., 58., 9.), Corner::Capsule, css::ON_ART.fade(0.24));
             p.fill(at(36., 46.5, 6., 6.), 2., Color::hex(0xe7beff));
-            p.fill(at(60., 46.8, 5.4, 5.4), Corner::Capsule, Color::WHITE);
+            p.fill(at(60., 46.8, 5.4, 5.4), Corner::Capsule, css::ON_ART);
         }
     }
 }
-/// How tall [`cards`] are when they get `w`.
-pub fn cards_height(w: f32) -> f32 {
-    ((w - 16.) * 0.5 - 24.) * 0.6 + 102.
+/// Small windows of a few of the themes.
+fn themes_preview(ui: &mut Ui, a: Rect) {
+    let (w, h) = ((a.width() - 6.) * 0.5, (a.height() - 6.) * 0.5);
+    for (n, theme) in themes::shipped().iter().take(4).enumerate() {
+        let b = sub(a, (n % 2) as f32 * (w + 6.), (n / 2) as f32 * (h + 6.), w, h);
+        themes::preview_file(ui, b, theme);
+    }
 }
-/// Both versions next to each other. Returns the one that was pressed.
-pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
-    let w = (a.width() - 16.) * 0.5;
+
+/// What can be chosen as the look of the app.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Choice {
+    Layout(Skin),
+    /// One of the themes that set everything.
+    Themes,
+}
+impl Choice {
+    fn layouts() -> impl Iterator<Item = Self> {
+        Skin::ALL.into_iter().map(|s| Self::Layout(s.0))
+    }
+    pub fn all() -> Vec<Self> {
+        Self::layouts().chain([Self::Themes]).collect()
+    }
+}
+
+/// How tall [`cards`] are when `n` of them get `w`.
+pub fn cards_height(w: f32, n: usize) -> f32 {
+    ((w - 16. * (n - 1) as f32) / n as f32 - 24.) * 0.6 + 102.
+}
+/// The choices next to each other. Returns the one that was pressed.
+pub fn cards(ui: &mut Ui, a: Rect, choices: &[Choice], on: Option<Choice>) -> Option<Choice> {
+    let w = (a.width() - 16. * (choices.len() - 1) as f32) / choices.len() as f32;
     let mut picked = None;
-    for (n, (skin, name)) in Skin::ALL.into_iter().enumerate() {
+    for (n, &choice) in choices.iter().enumerate() {
+        let name = match choice {
+            Choice::Layout(skin) => Skin::ALL.iter().find(|s| s.0 == skin).map_or("", |s| s.1),
+            Choice::Themes => tr("Themes"),
+        };
         let b = sub(a, n as f32 * (w + 16.), 0., w, a.height());
         let (r, h) = hit(ui, ("skin", n), b, name);
-        let t = ui.ctx.animate_bool(r.id.with("on"), on == Some(skin), Tuning::SNAP);
+        let t = ui.ctx.animate_bool(r.id.with("on"), on == Some(choice), Tuning::SNAP);
         ui.painter().fill(b, 12., Color::white(0.06 + 0.05 * h));
         ui.painter().stroke(b, 12., 2., accent_color().fade(t.max(h * 0.5)));
         let pic = sub(b, 12., 12., w - 24., (w - 24.) * 0.6);
-        preview(ui, pic, skin);
-        let what = match skin {
-            Skin::Spotify => tr("Looks like the desktop app. Lightest on the GPU."),
-            Skin::Glass => tr("Blurred glass over the artwork."),
+        let what = match choice {
+            Choice::Layout(skin) => {
+                preview(ui, pic, skin);
+                match skin {
+                    Skin::Spotify => tr("Looks like the desktop app. Lightest on the GPU."),
+                    Skin::Glass => tr("Blurred glass over the artwork."),
+                    Skin::Kde => tr("Looks like an app of KDE Plasma."),
+                }
+            }
+            Choice::Themes => {
+                themes_preview(ui, pic);
+                tr("Ready-made looks, and those you make.")
+            }
         };
         text(ui, sub(b, 14., pic.height() + 20., w - 28., 24.), name, 16., Weight::Bold, WHITE);
         let l = clamp(ui, what, 13., Weight::Regular, w - 28., 2);
         ui.painter().text(vec2(b.left() + 14., pic.bottom() + 34.), &l, muted_color());
         if r.clicked() {
-            picked = Some(skin)
+            picked = Some(choice)
         }
     }
     picked
@@ -80,12 +145,17 @@ pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
 pub fn choose(ctx: &mut Context) -> Option<Skin> {
     let s = ctx.screen;
     let w = (s.width() - 64.).min(820.);
-    let h = cards_height(w);
+    let choices: Vec<_> = Choice::layouts().collect();
+    let h = cards_height(w, choices.len());
     let area = Rect::from_center_size(s.center(), vec2(w, h + 104.));
     region(ctx, "choose-skin", area, |ui| {
         center(ui, sub(area, 0., 0., w, 44.), tr("How should Mystify look?"), 32., Weight::Bold, WHITE);
         center(ui, sub(area, 0., 48., w, 24.), tr("You can switch at any time in Settings."), 15., Weight::Regular, MUTED);
-        cards(ui, sub(area, 0., 104., w, h), None)
+        cards(ui, sub(area, 0., 104., w, h), &choices, None)
+    })
+    .and_then(|choice| match choice {
+        Choice::Layout(skin) => Some(skin),
+        Choice::Themes => None,
     })
 }
 /// Remembers the choice of somebody who has not signed in yet. Afterwards [`Desk::save`] does.
@@ -115,7 +185,7 @@ pub fn store_value(key: &str, value: serde_json::Value) {
 
 impl Desk {
     pub fn set_skin(&mut self, ctx: &mut Context, skin: Skin) {
-        if css::spotify() && skin != Skin::Spotify && self.editing_mix() {
+        if css::spotify() && !skin.flat() && self.editing_mix() {
             self.request_mix_action(mixer::MixAction::ChangeSkin(skin), ctx);
             return;
         }
@@ -127,6 +197,7 @@ impl Desk {
         self.art.clear(ctx);
         ctx.close_popups();
         // The page this was chosen on would vanish under them.
+        self.v.lyrics_open = false;
         if self.v.pane == Pane::Lyrics {
             self.v.pane = Pane::None
         }

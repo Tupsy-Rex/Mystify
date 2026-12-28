@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
+pub use mystify_core::{ID, NAME};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
@@ -86,6 +88,7 @@ impl Language {
         Self::ALL.get(i).copied().unwrap_or_default()
     }
 
+    #[cfg(any(not(windows), test))]
     pub fn from_locale(locale: &str) -> Self {
         let code = locale
             .trim()
@@ -166,6 +169,35 @@ impl Language {
 
 type Catalog = HashMap<String, String>;
 
+/// The name in the texts of the original project, which stay as they are for its updates to fit.
+const ORIGINAL: &str = "Mystify";
+
+/// Texts with the name in them that no language has translated yet.
+const UNTRANSLATED: [&str; 4] = [
+    "Check for newer Mystify releases",
+    "Choose which monitor Mystify opens on, or remember the last window position.",
+    "Comes with Mystify",
+    "Mystify’s source code is available under the MIT License and comes without warranty. Some bundled resources have separate terms.",
+];
+
+/// An English text of the app with our name in it. Titles from Spotify come through `tr` too, and
+/// a song may well be called "Mystify", so this only knows the texts of the app.
+fn renamed(key: &str) -> Option<&'static str> {
+    static TEXTS: OnceLock<Catalog> = OnceLock::new();
+    if NAME == ORIGINAL || !key.contains(ORIGINAL) {
+        return None;
+    }
+    let texts = TEXTS.get_or_init(|| {
+        let translated = catalog(Language::German).into_iter().flat_map(|c| c.keys()).map(String::as_str);
+        translated
+            .chain(UNTRANSLATED)
+            .filter(|key| key.contains(ORIGINAL))
+            .map(|key| (key.to_owned(), key.replace(ORIGINAL, NAME)))
+            .collect()
+    });
+    texts.get(key).map(String::as_str)
+}
+
 fn catalog(lang: Language) -> Option<&'static Catalog> {
     static OPEN: [OnceLock<Catalog>; Language::ALL.len()] = [const { OnceLock::new() }; Language::ALL.len()];
     let json = match lang {
@@ -183,7 +215,15 @@ fn catalog(lang: Language) -> Option<&'static Catalog> {
         Language::Chinese => include_str!("zh.json"),
         Language::Japanese => include_str!("ja.json"),
     };
-    Some(OPEN[lang.index()].get_or_init(|| serde_json::from_str(json).expect("language catalog")))
+    Some(OPEN[lang.index()].get_or_init(|| {
+        let mut texts: Catalog = serde_json::from_str(json).expect("language catalog");
+        if NAME != ORIGINAL {
+            for (_, text) in texts.iter_mut().filter(|(key, _)| key.contains(ORIGINAL)) {
+                *text = text.replace(ORIGINAL, NAME);
+            }
+        }
+        texts
+    }))
 }
 
 static CURRENT: AtomicU8 = AtomicU8::new(0);
@@ -225,7 +265,7 @@ pub fn tr<'a>(key: &'a str) -> &'a str {
             "Queue tab" => "Queue",
             "Lyrics tab" => "Lyrics",
             "Details tab" => "Details",
-            _ => key,
+            _ => renamed(key).unwrap_or(key),
         },
     }
 }
@@ -251,14 +291,15 @@ pub fn label(text: &str) -> &str {
     }
 }
 
-/// Translates the generic part of a card subtitle: `Album`, `Track · Artist`
-/// or `2024 · Single`.
+/// Translates the generic part of a card subtitle: `Album`, `Track · Artist`,
+/// `2024 · Single`, or `2024-11-08 · Single`.
 pub fn subtitle(text: &str) -> String {
     match text.split_once(" · ") {
-        Some((year, kind)) if year.bytes().all(|b| b.is_ascii_digit()) => {
-            format!("{year} · {}", label(kind))
+        Some((date, kind)) if is_iso_release_date(date) => {
+            format!("{} · {}", release_date(date, true), label(kind))
         }
         Some((kind, detail)) => format!("{} · {detail}", label(kind)),
+        None if is_iso_release_date(text) => release_date(text, true),
         None => label(text).to_owned(),
     }
 }
@@ -284,9 +325,42 @@ pub fn decimal_mark() -> char {
     }
 }
 
-/// A day in numbers, in the order the language writes it. The year may be left out.
-pub fn numeric_date(year: Option<i64>, month: u32, day: u32) -> String {
-    let mark = match current() {
+fn parse_iso_date(raw: &str) -> Option<(i64, Option<u32>, Option<u32>)> {
+    let date = raw.split('T').next()?;
+    let mut parts = date.split('-');
+    let ys = parts.next()?;
+    if ys.len() != 4 || !ys.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let year: i64 = ys.parse().ok()?;
+    let month = match parts.next() {
+        Some(ms) if ms.len() == 2 && ms.bytes().all(|b| b.is_ascii_digit()) => {
+            let m: u32 = ms.parse().ok()?;
+            if (1..=12).contains(&m) { Some(m) } else { return None }
+        }
+        Some(_) => return None,
+        None => None,
+    };
+    let day = match parts.next() {
+        Some(ds) if month.is_some() && ds.len() == 2 && ds.bytes().all(|b| b.is_ascii_digit()) => {
+            let d: u32 = ds.parse().ok()?;
+            if (1..=31).contains(&d) { Some(d) } else { return None }
+        }
+        Some(_) => return None,
+        None => None,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((year, month, day))
+}
+
+fn is_iso_release_date(s: &str) -> bool {
+    parse_iso_date(s).is_some()
+}
+
+fn numeric_date_for(lang: Language, year: Option<i64>, month: u32, day: u32) -> String {
+    let mark = match lang {
         Language::Chinese | Language::Japanese => {
             return year.map(|y| format!("{y}/")).unwrap_or_default() + &format!("{month}/{day}");
         }
@@ -294,6 +368,52 @@ pub fn numeric_date(year: Option<i64>, month: u32, day: u32) -> String {
         _ => '/',
     };
     format!("{day:02}{mark}{month:02}") + &year.map(|y| format!("{mark}{y}")).unwrap_or_default()
+}
+
+fn release_date_for(lang: Language, raw: &str, short_month: bool) -> String {
+    const FULL: [&str; 12] = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    ];
+    const SHORT: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let Some((year, month, day)) = parse_iso_date(raw) else {
+        return raw.to_owned();
+    };
+    match (month, day) {
+        (Some(m), Some(d)) => {
+            if lang == Language::English {
+                let name = if short_month { SHORT } else { FULL }[(m - 1) as usize];
+                format!("{name} {d}, {year}")
+            } else {
+                numeric_date_for(lang, Some(year), m, d)
+            }
+        }
+        (Some(m), None) => match lang {
+            Language::English => {
+                let name = if short_month { SHORT } else { FULL }[(m - 1) as usize];
+                format!("{name} {year}")
+            }
+            Language::Chinese | Language::Japanese => format!("{year}/{m}"),
+            Language::Russian | Language::Polish | Language::German | Language::Turkish => {
+                format!("{m:02}.{year}")
+            }
+            _ => format!("{m:02}/{year}"),
+        },
+        (None, _) => year.to_string(),
+    }
+}
+
+/// Formats an ISO release date (`YYYY-MM-DD`, `YYYY-MM`, or `YYYY`) for the current language.
+pub fn release_date(raw: &str, short_month: bool) -> String {
+    release_date_for(current(), raw, short_month)
+}
+
+/// A day in numbers, in the order the language writes it. The year may be left out.
+pub fn numeric_date(year: Option<i64>, month: u32, day: u32) -> String {
+    numeric_date_for(current(), year, month, day)
 }
 
 pub fn format_duration_long(ms: u64) -> String {
@@ -437,5 +557,60 @@ mod tests {
             map["Welcome to Mystify"],
             lookup(Language::Russian, "Welcome to Mystify").unwrap()
         );
+    }
+
+    /// Goes through the code, as the original project adds texts with its name in them.
+    #[test]
+    fn texts_of_the_app_have_our_name() {
+        fn read(dir: &std::path::Path, code: &mut String) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    read(&path, code)
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("i18n/mod.rs") {
+                    *code += &std::fs::read_to_string(path).unwrap()
+                }
+            }
+        }
+        let mut code = String::new();
+        read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut code);
+        let texts: Vec<_> = ["tr(", "tf("]
+            .iter()
+            .flat_map(|call| code.match_indices(call))
+            // Not the end of another name, like `from_str`.
+            .filter(|(at, _)| !code[..*at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+            .filter_map(|(at, call)| code[at + call.len()..].trim_start().strip_prefix('"')?.split('"').next())
+            .filter(|text| text.contains(ORIGINAL))
+            .collect();
+        assert!(texts.len() > 40, "found only {texts:?}");
+        for text in texts {
+            assert_eq!(tr(text), text.replace(ORIGINAL, NAME));
+        }
+        for language in Language::ALL {
+            let left: Vec<_> = catalog(language).into_iter().flatten().filter(|(_, v)| NAME != ORIGINAL && v.contains(ORIGINAL)).collect();
+            assert!(left.is_empty(), "{language:?} {left:?}");
+        }
+        for title in ["Mystify", "Mystify (Live)", "Songs like Mystify"] {
+            assert_eq!(tr(title), title, "the name of a song stays");
+        }
+    }
+
+    #[test]
+    fn formats_release_dates_and_subtitles() {
+        assert_eq!(release_date_for(Language::English, "1997-05-21", false), "May 21, 1997");
+        assert_eq!(release_date_for(Language::English, "2024-11-08", true), "Nov 8, 2024");
+        assert_eq!(release_date_for(Language::English, "2024-11", false), "November 2024");
+        assert_eq!(release_date_for(Language::English, "2024-11", true), "Nov 2024");
+        assert_eq!(release_date_for(Language::English, "2024", false), "2024");
+        assert_eq!(release_date_for(Language::German, "2024-11-08", false), "08.11.2024");
+        assert_eq!(release_date_for(Language::German, "2024-11", false), "11.2024");
+        assert_eq!(release_date_for(Language::Japanese, "2024-11-08", false), "2024/11/8");
+        assert_eq!(release_date_for(Language::Japanese, "2024-11", false), "2024/11");
+        assert_eq!(release_date_for(Language::Spanish, "2024-11-08", false), "08/11/2024");
+        assert_eq!(release_date_for(Language::Spanish, "2024-11", false), "11/2024");
+        assert_eq!(release_date_for(Language::English, "bad-date", false), "bad-date");
+        assert_eq!(subtitle("2024-11-08 · Single"), "Nov 8, 2024 · Single");
+        assert_eq!(subtitle("2024-11 · Album"), "Nov 2024 · Album");
+        assert_eq!(subtitle("2024 · Single"), "2024 · Single");
     }
 }

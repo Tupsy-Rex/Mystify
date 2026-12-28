@@ -1,5 +1,11 @@
 //! Ogg Vorbis decoding and audio playback for the Rust Spotify engine.
 
+/// What people see. The Linux version has a name of its own; in the code, the data folder and the
+/// extensions it stays Mystify, so that the work of the original project still fits.
+pub const NAME: &str = if cfg!(target_os = "linux") { "Penguify" } else { "Mystify" };
+/// The name of the desktop entry and the icon, by which a desktop knows the app.
+pub const ID: &str = if cfg!(target_os = "linux") { "penguify" } else { "mystify" };
+
 pub mod eq;
 pub mod flac;
 pub mod growing;

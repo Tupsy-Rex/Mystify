@@ -439,6 +439,8 @@ pub struct AudioInfo {
     pub artist: String,
     pub album: String,
     pub duration_ms: u64,
+    pub track_number: u32,
+    pub disc_number: u32,
 }
 
 /// Cheaply probes a local audio file for its text tags and duration.
@@ -504,6 +506,32 @@ impl AudioInfo {
                 if field.is_empty() {
                     *field = text(key)
                 }
+            }
+        }
+        let number = |key: StandardTagKey| {
+            rev.tags()
+                .iter()
+                .find(|t| t.std_key == Some(key))
+                .and_then(|t| match &t.value {
+                    Value::UnsignedInt(n) => u32::try_from(*n).ok(),
+                    Value::SignedInt(n) if *n > 0 => u32::try_from(*n).ok(),
+                    Value::String(s) => s
+                        .trim()
+                        .split('/')
+                        .next()
+                        .and_then(|p| p.trim().parse::<u32>().ok()),
+                    _ => None,
+                })
+                .filter(|&n| n > 0)
+        };
+        if self.track_number == 0 {
+            if let Some(n) = number(StandardTagKey::TrackNumber) {
+                self.track_number = n;
+            }
+        }
+        if self.disc_number == 0 {
+            if let Some(n) = number(StandardTagKey::DiscNumber) {
+                self.disc_number = n;
             }
         }
     }
@@ -585,6 +613,8 @@ pub fn read_lyric_sidecar(audio: &Path) -> Option<(bool, Vec<u8>)> {
     drop(open_embedded_cover_file(audio)?);
     use std::io::Read;
     for (timed, ext) in [
+        (true, "ttml"),
+        (true, "TTML"),
         (false, "xml"),
         (false, "XML"),
         (true, "lrc"),
@@ -632,6 +662,55 @@ fn read_embedded_cover(path: &Path) -> Option<Vec<u8>> {
         .format(&hint, mss, &FormatOptions::default(), &limits).ok()?;
     if let Some(cover) = probed.metadata.get().as_mut()
         .and_then(|m| m.skip_to_latest()).and_then(select) { return Some(cover); }
+    probed.format.metadata().skip_to_latest().and_then(select)
+}
+
+/// Probes embedded lyrics tags (USLT / LYRICS / UNSYNCEDLYRICS) from a local audio file.
+pub fn probe_embedded_lyrics(path: &Path) -> Option<String> {
+    fn select(rev: &MetadataRevision) -> Option<String> {
+        for tag in rev.tags() {
+            let is_lyrics = tag.std_key == Some(StandardTagKey::Lyrics)
+                || matches!(
+                    tag.key.to_ascii_uppercase().as_str(),
+                    "USLT" | "LYRICS" | "UNSYNCEDLYRICS" | "SYLT"
+                );
+            if !is_lyrics {
+                continue;
+            }
+            if let Value::String(value) = &tag.value {
+                let mut text = value.trim().to_owned();
+                if !text.is_empty() {
+                    crate::text::repair(&mut [&mut text]);
+                    return Some(text);
+                }
+            }
+        }
+        None
+    }
+    const MAX: usize = 2 * 1024 * 1024;
+    let file = open_embedded_cover_file(path)?;
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    let ext = extension_of(path);
+    if !ext.is_empty() {
+        hint.with_extension(&ext);
+    }
+    let limits = MetadataOptions {
+        limit_metadata_bytes: Limit::Maximum(MAX),
+        limit_visual_bytes: Limit::Maximum(MAX),
+    };
+    let mut probed = formats()
+        .format(&hint, mss, &FormatOptions::default(), &limits)
+        .ok()?;
+    if let Some(text) = probed
+        .metadata
+        .get()
+        .as_mut()
+        .and_then(|m| m.skip_to_latest())
+        .and_then(select)
+    {
+        return Some(text);
+    }
     probed.format.metadata().skip_to_latest().and_then(select)
 }
 
@@ -685,7 +764,7 @@ mod tests {
         assert_eq!(info(wav()), AudioInfo { duration_ms: 2000, ..Default::default() });
 
         let western = info(tagged(&[(b"TIT2", b"D\xe9j\xe0 vu"), (b"TPE1", b"Beyonc\xe9"), (b"TALB", b" B'Day ")]));
-        assert_eq!(western, AudioInfo { title: "Déjà vu".into(), artist: "Beyoncé".into(), album: "B'Day".into(), duration_ms: 2000 });
+        assert_eq!(western, AudioInfo { title: "Déjà vu".into(), artist: "Beyoncé".into(), album: "B'Day".into(), duration_ms: 2000, track_number: 0, disc_number: 0 });
 
         // Windows-1251 in a frame that says Latin-1.
         let cyrillic = info(tagged(&[(b"TIT2", b"\xc3\xf0\xf3\xef\xef\xe0 \xea\xf0\xee\xe2\xe8"), (b"TPE2", b"\xca\xe8\xed\xee")]));
