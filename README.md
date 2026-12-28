@@ -113,7 +113,7 @@ If you use shortcuts in other windows, your desktop asks for them once more.
 
 - **Encrypted login:** the key is kept in KWallet, GNOME Keyring, or another password manager of your desktop. Without one, the login is stored as plain text in a file that only your user account can read.
 - **KDE look:** a third layout that looks like an app of KDE Plasma. It uses the colors, the font, and the icons of your desktop, light or dark, and changes together with them. Choose **KDE** in **Settings → Appearance**.
-- **KDE colors:** for the other two layouts, a theme with the colors of your KDE color scheme. Choose it in **Settings → Appearance → Theme**. When you change your colors in KDE, Penguify fades to the new ones. Light color schemes get a dark version. On other desktops it uses your accent color.
+- **KDE colors:** for the other two layouts, a theme with the colors of your KDE color scheme. Choose it in **Settings → Appearance → Colors**. When you change your colors in KDE, Penguify fades to the new ones. Light color schemes get a dark version. On other desktops it uses your accent color.
 - **Follows light and dark:** choose **Follow system** in **Settings → Appearance → Automatic themes**. All built-in themes are dark, so you pick one for the day and one for the night.
 - **Shortcuts in other windows:** turn them on in **Settings → Controls**. Your desktop has to support them, as KDE Plasma does.
 - **More for your desktop**, in **Settings → General → Linux**: start when you log in, a notification for each new song, and a computer that stays awake while music plays.
