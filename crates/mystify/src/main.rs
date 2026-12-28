@@ -33,6 +33,8 @@ mod media;
 mod mini;
 mod mixer;
 mod mix_ui;
+mod found;
+mod moods;
 mod model;
 mod stage;
 mod sung;
@@ -53,6 +55,7 @@ mod own_sections;
 mod pages;
 mod playback;
 mod proxy;
+mod save_menu;
 mod session;
 #[cfg(windows)]
 mod setup;
@@ -140,6 +143,7 @@ struct Mystify {
     stored_startup_monitor: Option<String>,
     monitors: Vec<(String, String)>,
     mini: mini::MiniWindow,
+    idle_trimmed: bool,
 }
 /// The smallest window the layout is made for, in points.
 const MIN_SIZE: (f32, f32) = (760., 540.);
@@ -257,9 +261,6 @@ impl Mystify {
                 self.login_since = None;
             }
         } else if hide {
-            if let Some(d) = self.desk.as_mut() {
-                d.art.trim_idle(ctx);
-            }
             ctx.hide_window();
             tray::set_visible(false);
         }
@@ -343,6 +344,33 @@ impl Mystify {
         if monitors.is_empty() {
             return;
         }
+        let place_on = |x: i32, y: i32| {
+            #[cfg(windows)]
+            {
+                use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                use windows::Win32::{
+                    Foundation::HWND,
+                    UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER},
+                };
+                if let Ok(handle) = w.window_handle() {
+                    if let RawWindowHandle::Win32(raw) = handle.as_raw() {
+                        unsafe {
+                            let _ = SetWindowPos(
+                                HWND(raw.hwnd.get() as _),
+                                None,
+                                x,
+                                y,
+                                0,
+                                0,
+                                SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE,
+                            );
+                        }
+                        return;
+                    }
+                }
+            }
+            w.set_outer_position(PhysicalPosition::new(x, y));
+        };
         let outer = w.outer_size();
         let win_w = outer.width.max(400) as i32;
         let win_h = outer.height.max(300) as i32;
@@ -362,7 +390,7 @@ impl Mystify {
                 let ms = m.size();
                 let x = mp.x + ((ms.width as i32 - win_w) / 2).max(0);
                 let y = mp.y + ((ms.height as i32 - win_h) / 2).max(0);
-                w.set_outer_position(PhysicalPosition::new(x, y));
+                place_on(x, y);
                 return;
             }
         }
@@ -385,7 +413,7 @@ impl Mystify {
                 let max_y = (mp.y + ms.height as i32 - 80).max(mp.y);
                 let cx = x.clamp(mp.x, max_x);
                 let cy = y.clamp(mp.y, max_y);
-                w.set_outer_position(PhysicalPosition::new(cx, cy));
+                place_on(cx, cy);
             }
         }
     }
@@ -724,6 +752,16 @@ impl App for Mystify {
         };
         Some(Duration::from_millis(ms))
     }
+    fn entered_idle(&mut self, ctx: &mut Context) {
+        if let Some(d) = self.desk.as_mut() {
+            d.art.trim_idle(ctx);
+            d.movie.release_video(ctx);
+            d.trim_idle_pages();
+        }
+        ctx.text.trim_idle();
+        ctx.trim_idle();
+        self.idle_trimmed = true;
+    }
     fn minimized_update(&mut self) {
         self.poll_auth();
         self.sync_tray_visibility();
@@ -746,6 +784,9 @@ impl App for Mystify {
             #[cfg(target_os = "linux")]
             d.linux_step(None, self.window.as_deref());
         }
+        if std::mem::take(&mut self.idle_trimmed) {
+            native::trim_working_set();
+        }
     }
     fn frame_limit(&self) -> Option<Duration> {
         self.desk.as_ref().and_then(|d| {
@@ -765,6 +806,7 @@ impl App for Mystify {
         self.monitors = Self::monitor_entries(&monitors);
         if let Some(d) = self.desk.as_mut() {
             d.v.monitors = self.monitors.clone();
+            d.v.last_tray = None;
         }
         self.apply_startup_placement(&w, &monitors);
         #[cfg(windows)]
@@ -826,6 +868,7 @@ impl App for Mystify {
         }
     }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
+        self.idle_trimmed = false;
         let poll_ms = if self.desk.is_none() && self.task.is_some() {
             25
         } else if self.task.is_some()
@@ -1172,6 +1215,7 @@ fn run_app() -> Result<(), String> {
         stored_startup_monitor,
         monitors: Vec::new(),
         mini: mini::MiniWindow::default(),
+        idle_trimmed: false,
     };
     let result = run(
         Options {
@@ -1244,7 +1288,7 @@ struct Desk {
     setup_child: Option<std::process::Child>,
     dj: dj::PanelState,
     dj_access: Option<bool>,
-    friends: Vec<mystify_core::friends::FriendActivity>,
+    friends: Arc<Vec<mystify_core::friends::FriendActivity>>,
     friends_loading: bool,
     friends_error: Option<String>,
     friends_loaded_at: Option<Instant>,

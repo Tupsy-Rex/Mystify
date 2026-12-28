@@ -209,7 +209,7 @@ impl Desk {
                         name,
                         14.,
                         Weight::Semibold,
-                        if on { accent_color() } else { WHITE },
+                        if on { accent_color() } else { text_color() },
                     );
                     if on {
                         ui.painter().icon(
@@ -438,7 +438,7 @@ impl Desk {
                                 &dev.name,
                                 15.5,
                                 Weight::Semibold,
-                                (if dev.is_offline { MUTED } else { WHITE }).lerp(accent_color(), sel),
+                                (if dev.is_offline { MUTED } else { text_color() }).lerp(accent_color(), sel),
                             );
                             text(
                                 ui,
@@ -678,12 +678,12 @@ impl Desk {
         let title_rect = rect(title_pos.x, title_pos.y, l.size.x.min(w - 48.), l.size.y);
         if let Some(t) = &song {
             let (r, h) = hit(ui, "stage-title", title_rect, name);
-            ui.painter().text(title_pos, &l, WHITE.lerp(accent_color(), h));
+            ui.painter().text(title_pos, &l, text_color().lerp(accent_color(), h));
             if r.clicked() {
                 self.open_song_release(t);
             }
         } else {
-            ui.painter().text(title_pos, &l, WHITE);
+            ui.painter().text(title_pos, &l, text_color());
         }
         let low = sub(a, 0., 76., w, 24.);
         if let Some(t) = &song {
@@ -757,7 +757,7 @@ impl Desk {
             let a = row(ui, l.size.y);
             let title_rect = rect(a.left(), a.top(), l.size.x.min(w - 40.), a.height());
             let (title_r, title_h) = hit(ui, "glass-detail-title", title_rect, title);
-            ui.painter().text(a.min, &l, WHITE.lerp(accent_color(), title_h));
+            ui.painter().text(a.min, &l, text_color().lerp(accent_color(), title_h));
             if title_r.clicked() {
                 self.open_song_release(&song);
             }

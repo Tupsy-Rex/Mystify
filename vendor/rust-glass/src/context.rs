@@ -818,6 +818,11 @@ impl Context {
         }
     }
 
+    /// Releases transient frame buffers when the window is hidden or minimized.
+    pub fn trim_idle(&mut self) {
+        self.paint.trim_idle();
+    }
+
     /// Asks for another frame as soon as possible. Call it every frame while
     /// something animates. An idle window draws nothing.
     pub fn request_repaint(&mut self) {

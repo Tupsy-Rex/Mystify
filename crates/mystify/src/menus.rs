@@ -732,7 +732,7 @@ fn menu_rows(ui: &mut Ui, entries: Vec<Entry>) -> Rows {
                 ui.painter().fill(
                     rect(sp.left() + 11., sp.center().y, sp.width() - 22., 1.),
                     0.,
-                    Color::white(0.09),
+                    tone(0.09),
                 );
             }
             let b = row(ui, ROW_H);
@@ -754,8 +754,8 @@ fn menu_rows(ui: &mut Ui, entries: Vec<Entry>) -> Rows {
                 ui_kit::text_color().lerp(muted_color(), 0.08 * (1. - hv))
             };
             let mut p = ui.painter();
-            p.fill(item, 12., Color::white(0.105 * hv));
-            p.stroke(item, 12., 1., Color::white(0.075 * hv));
+            p.fill(item, 12., tone(0.105 * hv));
+            p.stroke(item, 12., 1., tone(0.075 * hv));
             p.icon(
                 vec2(item.left() + 20., item.center().y),
                 18.,

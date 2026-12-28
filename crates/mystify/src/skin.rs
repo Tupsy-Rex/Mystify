@@ -74,37 +74,69 @@ fn preview(ui: &mut Ui, a: Rect, skin: Skin) {
         }
     }
 }
-/// Width of each card when all of them get `w`.
-fn card_width(w: f32) -> f32 {
-    let n = Skin::ALL.len() as f32;
-    (w - 16. * (n - 1.)) / n
+/// Small windows of a few of the themes.
+fn themes_preview(ui: &mut Ui, a: Rect) {
+    let (w, h) = ((a.width() - 6.) * 0.5, (a.height() - 6.) * 0.5);
+    for (n, theme) in themes::shipped().iter().take(4).enumerate() {
+        let b = sub(a, (n % 2) as f32 * (w + 6.), (n / 2) as f32 * (h + 6.), w, h);
+        themes::preview_file(ui, b, theme);
+    }
 }
-/// How tall [`cards`] are when they get `w`.
-pub fn cards_height(w: f32) -> f32 {
-    (card_width(w) - 24.) * 0.6 + 102.
+
+/// What can be chosen as the look of the app.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Choice {
+    Layout(Skin),
+    /// One of the themes that set everything.
+    Themes,
 }
-/// Both versions next to each other. Returns the one that was pressed.
-pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
-    let w = card_width(a.width());
+impl Choice {
+    fn layouts() -> impl Iterator<Item = Self> {
+        Skin::ALL.into_iter().map(|s| Self::Layout(s.0))
+    }
+    pub fn all() -> Vec<Self> {
+        Self::layouts().chain([Self::Themes]).collect()
+    }
+}
+
+/// How tall [`cards`] are when `n` of them get `w`.
+pub fn cards_height(w: f32, n: usize) -> f32 {
+    ((w - 16. * (n - 1) as f32) / n as f32 - 24.) * 0.6 + 102.
+}
+/// The choices next to each other. Returns the one that was pressed.
+pub fn cards(ui: &mut Ui, a: Rect, choices: &[Choice], on: Option<Choice>) -> Option<Choice> {
+    let w = (a.width() - 16. * (choices.len() - 1) as f32) / choices.len() as f32;
     let mut picked = None;
-    for (n, (skin, name)) in Skin::ALL.into_iter().enumerate() {
+    for (n, &choice) in choices.iter().enumerate() {
+        let name = match choice {
+            Choice::Layout(skin) => Skin::ALL.iter().find(|s| s.0 == skin).map_or("", |s| s.1),
+            Choice::Themes => tr("Themes"),
+        };
         let b = sub(a, n as f32 * (w + 16.), 0., w, a.height());
         let (r, h) = hit(ui, ("skin", n), b, name);
-        let t = ui.ctx.animate_bool(r.id.with("on"), on == Some(skin), Tuning::SNAP);
+        let t = ui.ctx.animate_bool(r.id.with("on"), on == Some(choice), Tuning::SNAP);
         ui.painter().fill(b, 12., Color::white(0.06 + 0.05 * h));
         ui.painter().stroke(b, 12., 2., accent_color().fade(t.max(h * 0.5)));
         let pic = sub(b, 12., 12., w - 24., (w - 24.) * 0.6);
-        preview(ui, pic, skin);
-        let what = match skin {
-            Skin::Spotify => tr("Looks like the desktop app. Lightest on the GPU."),
-            Skin::Glass => tr("Blurred glass over the artwork."),
-            Skin::Kde => tr("Looks like an app of KDE Plasma."),
+        let what = match choice {
+            Choice::Layout(skin) => {
+                preview(ui, pic, skin);
+                match skin {
+                    Skin::Spotify => tr("Looks like the desktop app. Lightest on the GPU."),
+                    Skin::Glass => tr("Blurred glass over the artwork."),
+                    Skin::Kde => tr("Looks like an app of KDE Plasma."),
+                }
+            }
+            Choice::Themes => {
+                themes_preview(ui, pic);
+                tr("Ready-made looks, and those you make.")
+            }
         };
         text(ui, sub(b, 14., pic.height() + 20., w - 28., 24.), name, 16., Weight::Bold, WHITE);
         let l = clamp(ui, what, 13., Weight::Regular, w - 28., 2);
         ui.painter().text(vec2(b.left() + 14., pic.bottom() + 34.), &l, muted_color());
         if r.clicked() {
-            picked = Some(skin)
+            picked = Some(choice)
         }
     }
     picked
@@ -113,12 +145,17 @@ pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
 pub fn choose(ctx: &mut Context) -> Option<Skin> {
     let s = ctx.screen;
     let w = (s.width() - 64.).min(820.);
-    let h = cards_height(w);
+    let choices: Vec<_> = Choice::layouts().collect();
+    let h = cards_height(w, choices.len());
     let area = Rect::from_center_size(s.center(), vec2(w, h + 104.));
     region(ctx, "choose-skin", area, |ui| {
         center(ui, sub(area, 0., 0., w, 44.), tr("How should Mystify look?"), 32., Weight::Bold, WHITE);
         center(ui, sub(area, 0., 48., w, 24.), tr("You can switch at any time in Settings."), 15., Weight::Regular, MUTED);
-        cards(ui, sub(area, 0., 104., w, h), None)
+        cards(ui, sub(area, 0., 104., w, h), &choices, None)
+    })
+    .and_then(|choice| match choice {
+        Choice::Layout(skin) => Some(skin),
+        Choice::Themes => None,
     })
 }
 /// Remembers the choice of somebody who has not signed in yet. Afterwards [`Desk::save`] does.
