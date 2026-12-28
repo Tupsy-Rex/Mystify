@@ -978,7 +978,7 @@ impl Desk {
             .clamp(0., 1.);
             let height = (level * max_h * taper).max(2. * taper * awake);
             let x = left + (i as f32 + 0.5) * pitch;
-            let top_col = tint.lerp(WHITE, 0.36).fade((0.08 + 0.28 * level) * taper);
+            let top_col = tint.lerp(text_color(), 0.36).fade((0.08 + 0.28 * level) * taper);
             let bot_col = tint.fade(0.02 * taper);
             ui.painter().gradient(
                 rect(x - bar_w * 0.5, floor - height, bar_w, height),

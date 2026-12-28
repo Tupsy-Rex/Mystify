@@ -640,7 +640,7 @@ pub fn press(ui: &mut Ui, r: &Response) -> f32 {
         .animate_bool(r.id.with("down"), r.held, Tuning::PRESS)
 }
 /// Corners of buttons that say something. Round ends unless the theme sets them.
-fn button_corner() -> Corner {
+pub fn button_corner() -> Corner {
     css::active().button_radius.map_or(Corner::Capsule, Corner::Radius)
 }
 pub fn surface(ui: &mut Ui, a: Rect, r: f32, t: f32) {
@@ -776,6 +776,18 @@ pub fn tool_button(p: &mut Painter<'_>, a: Rect, hover: f32, on: f32, down: f32)
     p.fill(a, button_corner(), b.checked().fade((on * 0.85).max(down)));
     p.fill(a, button_corner(), b.text.fade(0.06 * hover * (1. - on)));
     p.stroke(a, button_corner(), 1., b.frame(1.).fade(used))
+}
+/// The ground of buttons that float over a picture. Icons keep the colors of the theme, so in
+/// light ones it is light.
+pub fn over_art(p: &mut Painter<'_>, a: Rect, alpha: f32) {
+    if let Some(b) = css::breeze() {
+        p.fill(a, button_corner(), b.button);
+        p.stroke(a, button_corner(), 1., b.frame(0.));
+        return;
+    }
+    let ground = if css::light() { css::active().panel.unwrap_or(css::ON_ART).alpha(0.92) } else { Color::black(alpha) };
+    p.fill(a, Corner::Capsule, ground);
+    p.stroke(a, Corner::Capsule, 1., tone(0.17));
 }
 /// The box of a list where several things can be ticked, in KDE.
 pub fn check_box(p: &mut Painter<'_>, mid: Vec2, hover: f32, on: bool) {

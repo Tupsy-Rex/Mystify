@@ -954,11 +954,7 @@ impl Desk {
 
         // Floating zoom toolbar below the artwork.
         ui.opacity = t;
-        {
-            let mut p = ui.painter();
-            p.fill(bar, Corner::Capsule, Color::black(0.76));
-            p.stroke(bar, Corner::Capsule, 1., Color::white(0.16));
-        }
+        over_art(&mut ui.painter(), bar, 0.76);
         let can_out = view.target_zoom > ARTWORK_MIN_ZOOM + 0.01;
         let can_in = view.target_zoom < ARTWORK_MAX_ZOOM - 0.01;
         let out_rect = sub(bar, 4., 2., 34., bar_h - 4.);
@@ -975,9 +971,9 @@ impl Desk {
         let pct_label = format!("{}%", (view.target_zoom * 100.).round() as i32);
         let (pct_r, pct_h) = hit(&mut ui, "artwork-zoom-reset", pct_rect, tr("Reset zoom"));
         if pct_h > 0.01 && can_out {
-            ui.painter().fill(pct_rect, Corner::Capsule, Color::white(0.12 * pct_h));
+            ui.painter().fill(pct_rect, button_corner(), tone(0.12 * pct_h));
         }
-        center(&mut ui, pct_rect, &pct_label, 12.5, Weight::Semibold, WHITE);
+        center(&mut ui, pct_rect, &pct_label, 12.5, Weight::Semibold, text_color());
         if pct_r.clicked() && can_out {
             view.target_zoom = 1.0;
             view.pan = Vec2::ZERO;
@@ -992,7 +988,7 @@ impl Desk {
         ui.opacity = prev_op;
 
         // Top-right close button on the artwork frame.
-        ui.painter().fill(button, Corner::Capsule, Color::black(0.82));
+        over_art(&mut ui.painter(), button, 0.82);
         if icon(&mut ui, "close", button, Icon::Close, tr("Close artwork"), false) {
             close = true;
         }
@@ -2721,8 +2717,8 @@ pub fn artwork_uv(frame: Rect, aspect: f32, zoom: f32, pan: Vec2) -> Rect {
     let dy = if frame.height() > 1.0 { -clamped.y / (frame.height() * z) * base_h } else { 0.0 };
     let min_x_lo = (1.0 - base_w) * 0.5;
     let min_y_lo = (1.0 - base_h) * 0.5;
-    let min_x = (0.5 - w * 0.5 + dx).clamp(min_x_lo, min_x_lo + base_w - w);
-    let min_y = (0.5 - h * 0.5 + dy).clamp(min_y_lo, min_y_lo + base_h - h);
+    let min_x = (0.5 - w * 0.5 + dx).clamp(min_x_lo, min_x_lo + (base_w - w).max(0.));
+    let min_y = (0.5 - h * 0.5 + dy).clamp(min_y_lo, min_y_lo + (base_h - h).max(0.));
     rect(min_x, min_y, w, h)
 }
 
@@ -2755,6 +2751,14 @@ fn artwork_preview_zoom_and_pan_stay_within_bounds() {
     assert_eq!(clamp_artwork_pan(vec2(50., -50.), frame, 1.0), Vec2::ZERO);
     let uv1 = artwork_uv(frame, 1.0, 1.0, vec2(80., 80.));
     assert!((uv1.min.x).abs() < 1e-5 && (uv1.width() - 1.0).abs() < 1e-5);
+
+    // Rounding must not turn the limits around, whatever the size of the frame.
+    for n in 0..20_000 {
+        let side = 180. + n as f32 * 0.037;
+        let frame = rect(0.3, 0.7, side, side * (1. + (n % 7) as f32 * 1e-7));
+        let uv = artwork_uv(frame, 1. + (n % 5) as f32 * 1e-7, 1. + (n % 3) as f32 * 1e-7, Vec2::ZERO);
+        assert!(uv.min.x >= 0. && uv.min.y >= 0. && uv.max.x <= 1.0001 && uv.max.y <= 1.0001);
+    }
 
     // At 2x zoom, pan clamps to +/- 200px (half frame width) and UV is half-sized.
     assert_eq!(clamp_artwork_pan(vec2(500., -500.), frame, 2.0), vec2(200., -200.));

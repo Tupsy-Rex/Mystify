@@ -21,6 +21,7 @@ mod found;
 mod moods;
 mod own_sections;
 mod gallery;
+mod closer;
 mod own_themes;
 #[cfg(target_os = "linux")]
 mod shuffle_styles;

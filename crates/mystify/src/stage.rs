@@ -683,7 +683,7 @@ impl Desk {
         Panel::new("stage-eq-popup", popup_rect)
             .order(Order::Popup)
             .padding(14.)
-            .corner(20.)
+            .corner(if css::kde() { rust_glass::Breeze::RADIUS } else { 20. })
             .show(ctx, |ui| {
                 self.stage_equalizer(ui);
             });
@@ -731,8 +731,7 @@ impl Desk {
             if show > 0.01 {
                 let prev = ui.opacity;
                 ui.opacity = prev * show;
-                ui.painter().fill(zoom_rect, Corner::Capsule, Color::black(0.64));
-                ui.painter().stroke(zoom_rect, Corner::Capsule, 1., Color::white(0.18));
+                over_art(&mut ui.painter(), zoom_rect, 0.64);
                 if icon(ui, "stage-enlarge-artwork", zoom_rect, Icon::ArrowsOut, tr("Enlarge artwork"), false) {
                     self.open_artwork_preview(ui.ctx, a, &art, false, false);
                     opened = true;
@@ -863,8 +862,7 @@ impl Desk {
                 if show > 0.01 {
                     let prev = ui.opacity;
                     ui.opacity = prev * show;
-                    ui.painter().fill(zoom_rect, Corner::Capsule, Color::black(0.64));
-                    ui.painter().stroke(zoom_rect, Corner::Capsule, 1., Color::white(0.18));
+                    over_art(&mut ui.painter(), zoom_rect, 0.64);
                     if icon(ui, "details-enlarge-artwork", zoom_rect, Icon::ArrowsOut, tr("Enlarge artwork"), false) {
                         self.open_artwork_preview(ui.ctx, a, &song.art, false, false);
                         zoomed = true;
