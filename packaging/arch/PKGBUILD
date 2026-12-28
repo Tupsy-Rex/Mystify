@@ -1,7 +1,7 @@
 # Maintainer: Tupsy-Rex <162807636+Tupsy-Rex@users.noreply.github.com>
 
 pkgname=penguify-bin
-pkgver=0.8.4
+pkgver=0.9.1
 pkgrel=1
 _tag=v$pkgver-linux.1
 pkgdesc='Native Spotify client in Rust, unofficial Linux version of Mystify'
@@ -20,7 +20,7 @@ options=('!strip' '!debug')
 _appimage=Penguify-$pkgver-x86_64.AppImage
 source=("$url/releases/download/$_tag/$_appimage")
 noextract=("$_appimage")
-sha256sums=('56063aa777dc5ea9eb116a10a68df569c0d5e8cd9518bfac8dade643d3008e5c')
+sha256sums=('d3b47b4ff6f54d80e159b2280dc1d6706084d4d0e4336036fa87095f07e48574')
 
 prepare() {
   chmod +x "$_appimage"
