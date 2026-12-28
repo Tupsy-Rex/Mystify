@@ -225,7 +225,7 @@ impl Desk {
             .presence(presence)
             .order(Order::Popup)
             .padding(PAD)
-            .corner(if css::spotify() { 12. } else { 22. })
+            .corner(if css::kde() { rust_glass::Breeze::RADIUS } else if css::spotify() { 12. } else { 22. })
             .show(ctx, |ui| {
                 ui.enabled = open;
                 ui.spacing = 0.;
@@ -257,7 +257,7 @@ impl Desk {
         });
         let a = row(ui, 44.);
         let (r, h) = hit(ui, "save-new", a, tr("New playlist"));
-        ui.painter().fill(a, 10., tone(0.08 * h));
+        ui.painter().fill(a, if css::kde() { rust_glass::Breeze::RADIUS } else { 10. }, tone(0.08 * h));
         ui.painter().icon(vec2(a.left() + 20., a.center().y), 18., Icon::Plus, text_color());
         text(ui, sub(a, 42., 0., a.width() - 50., a.height()), tr("New playlist"), 15., Weight::Medium, text_color());
         if r.clicked() {
@@ -304,7 +304,13 @@ impl Desk {
             }
             let w = ui.ctx.text.layout(label, &rust_glass::text::TextStyle::new(14.5).weight(Weight::Semibold)).size.x + 28.;
             let b = rect(right - w, a.top() + 9., w, 34.);
-            right -= w + 4.;
+            right -= w + if css::kde() { 8. } else { 4. };
+            if css::kde() {
+                if pill(ui, ("save-answer", strong), b, label, None, false) {
+                    answer = Some(reply);
+                }
+                continue;
+            }
             let (r, h) = hit(ui, ("save-answer", strong), b, label);
             let fill = if strong { text_color().fade(0.92 + 0.08 * h) } else { tone(0.08 * h) };
             ui.painter().fill(b, Corner::Capsule, fill);
@@ -325,7 +331,7 @@ impl Desk {
         let on = m.wants.get(&i.uri).copied().or(known).unwrap_or(false);
         let name = item_title(&i.uri, &i.name);
         let (r, h) = hit(ui, ("save-row", &i.uri), a, name);
-        ui.painter().fill(a, 8., tone(0.08 * h));
+        ui.painter().fill(a, if css::kde() { rust_glass::Breeze::RADIUS } else { 8. }, tone(0.08 * h));
         let heart = i.kind == LibraryKind::LikedSongs;
         self.cover(ui, sub(a, 8., 7., 42., 42.), &i.art, false, if heart { Icon::Heart } else { Icon::Music });
         let count = if heart { Some(self.likes.len() as u64) } else { self.v.list_contents.get(&i.uri).map(|c| c.total).or(i.count) };
@@ -341,7 +347,9 @@ impl Desk {
             text(ui, sub(a, 62., 0., w, a.height()), name, 15., Weight::Medium, text_color());
         }
         let mark = vec2(a.right() - 22., a.center().y);
-        if on {
+        if css::kde() {
+            check_box(&mut ui.painter(), mark, h, on);
+        } else if on {
             ui.painter().icon(mark, 21., Icon::CheckCircle, accent_color());
         } else {
             ui.painter().stroke(Rect::from_center_size(mark, Vec2::splat(18.)), Corner::Capsule, 1.4, muted_color().lerp(text_color(), h));

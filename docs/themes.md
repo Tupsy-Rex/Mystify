@@ -168,7 +168,7 @@ Mystify layout. Liquid Glass always has the cover behind it. In Settings, all bu
 
 | Variable | Sets |
 | --- | --- |
-| `--font` | The font, by the name it has in your system |
+| `--font` | The font, by the name it has in your system. On Linux, well-known fonts of Windows that are missing, like Consolas or Georgia, get one of the same kind |
 | `--title-font` | Another font for big titles. Without it they use `--font` |
 | `--wallpaper` | A `png`, `jpg` or `webp` picture in the themes folder, up to 16 MB |
 | `--wallpaper-dim` | How much the picture is darkened. `45%` unless you set it |

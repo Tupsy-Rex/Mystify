@@ -10,6 +10,8 @@ use rust_glass::{accessibility::Node, headless::Headless, input::{Event as E, Mo
 mod casting;
 mod discover;
 #[cfg(target_os = "linux")]
+mod kde_lists;
+#[cfg(target_os = "linux")]
 mod kde_windows;
 #[cfg(target_os = "linux")]
 mod linux_desktop;
@@ -1212,7 +1214,7 @@ fn the_first_start_asks_for_a_version() {
         let image = image::RgbaImage::from_raw(size.0, size.1, host.pixels()).expect("a full frame");
         let out = PathBuf::from(std::env::var("LAB_OUT").unwrap_or("target/ui-lab/shots".into()));
         image.save(out.join(format!("sp-00-{tag}-choice.png"))).expect("a writable folder");
-        let card = host.ctx.access_nodes().iter().find(|n| n.label == "Mystify").expect("a card").rect;
+        let card = host.ctx.access_nodes().iter().find(|n| n.label == i18n::NAME).expect("a card").rect;
         assert!(host.ctx.screen.contains(card.min) && host.ctx.screen.contains(card.max), "{tag}: {card:?}");
         for e in [E::PointerMoved(card.center()), E::PointerDown, E::PointerUp] {
             host.step(&mut app, 1. / 60., &[e]);

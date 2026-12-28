@@ -1096,6 +1096,8 @@ pub struct View {
     pub color_dirty: bool,
     /// The sizes that the theme set in the last frame.
     pub theme_shape: [Option<f32>; 4],
+    /// The fonts a theme names, how many fonts there were, and what is used for them here.
+    pub theme_fonts: Option<([Option<String>; 2], usize, [Option<String>; 2])>,
     /// The icon theme that is drawn, in the version that looks like KDE.
     pub kde_icons: Option<String>,
     pub enlarged_art: Option<ArtworkPreview>,

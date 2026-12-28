@@ -435,6 +435,29 @@ impl TextEngine {
         self.layouts.clear();
     }
 
+    /// How many fonts there are, which grows once those of the system arrive.
+    pub fn font_count(&self) -> usize {
+        self.fonts.db().len()
+    }
+
+    /// A font to use where `family` is not installed: one of the same kind for well-known fonts of
+    /// Windows and macOS. `None` when there is nothing like it, or no need for it.
+    pub fn stand_in(&self, family: &str) -> Option<String> {
+        let has = |name: &str| self.fonts.db().faces().any(|f| f.families.iter().any(|x| x.0.eq_ignore_ascii_case(name)));
+        let of = |names: &[&str]| names.iter().any(|n| n.eq_ignore_ascii_case(family));
+        if has(family) {
+            return None;
+        }
+        let like: &[&str] = if of(&["Consolas", "Cascadia Mono", "Cascadia Code", "Courier New", "Lucida Console", "Menlo", "Monaco", "SF Mono"]) {
+            &["Cousine", "Liberation Mono", "Noto Sans Mono", "DejaVu Sans Mono", "Adwaita Mono", "Ubuntu Mono", "Noto Mono"]
+        } else if of(&["Georgia", "Times New Roman", "Cambria", "Constantia", "Garamond", "Palatino Linotype", "Book Antiqua"]) {
+            &["Gelasio", "Noto Serif", "DejaVu Serif", "Liberation Serif", "Tinos", "FreeSerif", "Nimbus Roman"]
+        } else {
+            &[]
+        };
+        like.iter().find(|n| has(n)).map(|n| n.to_string())
+    }
+
     /// Integrates background-loaded system fonts once ready. Returns `true` if layouts were invalidated.
     pub(crate) fn poll_system_fonts(&mut self) -> bool {
         let arrived = match &self.pending_system {
@@ -819,6 +842,21 @@ fn place_missing(b: &mut Buffer, fonts: &mut FontSystem, attrs: &Attrs, family: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_font_that_is_missing_gets_one_like_it() {
+        let engine = TextEngine::new();
+        let has = |name: &str| engine.fonts.db().faces().any(|f| f.families.iter().any(|x| x.0 == name));
+        for family in ["Consolas", "Georgia", "No such font at all"] {
+            if let Some(other) = engine.stand_in(family) {
+                assert!(!has(family) && has(&other), "{family} becomes {other}");
+            }
+        }
+        assert_eq!(engine.stand_in("No such font at all"), None);
+        if let Some(there) = engine.fonts.db().faces().next().map(|f| f.families[0].0.clone()) {
+            assert_eq!(engine.stand_in(&there), None, "{there} is installed");
+        }
+    }
 
     #[test]
     fn a_blur_spreads_evenly_and_keeps_the_light() {

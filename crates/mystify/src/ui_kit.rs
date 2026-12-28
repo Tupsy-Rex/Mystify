@@ -777,6 +777,16 @@ pub fn tool_button(p: &mut Painter<'_>, a: Rect, hover: f32, on: f32, down: f32)
     p.fill(a, button_corner(), b.text.fade(0.06 * hover * (1. - on)));
     p.stroke(a, button_corner(), 1., b.frame(1.).fade(used))
 }
+/// The box of a list where several things can be ticked, in KDE.
+pub fn check_box(p: &mut Painter<'_>, mid: Vec2, hover: f32, on: bool) {
+    let Some(b) = css::breeze() else { return };
+    let a = Rect::from_center_size(mid, Vec2::splat(20.));
+    p.fill(a, rust_glass::Breeze::RADIUS, if on { b.checked() } else { b.button });
+    p.stroke(a, rust_glass::Breeze::RADIUS, 1., b.frame(if on { 1. } else { hover }));
+    if on {
+        p.icon(mid, 15., Icon::Check, b.text);
+    }
+}
 pub fn play(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool) -> bool {
     play_in(ui, key, a, on, loading, false)
 }

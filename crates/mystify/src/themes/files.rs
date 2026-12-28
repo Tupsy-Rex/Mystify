@@ -362,9 +362,16 @@ impl Desk {
             self.art.clear(ctx);
         }
         let own = self.themes.find(self.effective_theme());
+        let named = own.map_or([None, None], |t| [t.font.clone(), t.title_font.clone()]);
+        let count = ctx.text.font_count();
+        if self.v.theme_fonts.as_ref().is_none_or(|f| f.0 != named || f.1 != count) {
+            let used = named.clone().map(|f| f.map(|f| ctx.text.stand_in(&f).unwrap_or(f)));
+            self.v.theme_fonts = Some((named, count, used));
+        }
+        let [own_font, own_title] = self.v.theme_fonts.as_ref().map_or([None, None], |f| f.2.each_ref().map(Option::as_deref));
         let system = css::kde().then(system_font);
-        let font = own.and_then(|t| t.font.as_deref()).or(system.as_deref());
-        let title = own.and_then(|t| t.title_font.as_deref()).or(font).unwrap_or(TITLE_FONT);
+        let font = own_font.or(system.as_deref());
+        let title = own_title.or(font).unwrap_or(TITLE_FONT);
         let font = font.unwrap_or(FONT);
         if ctx.text.sans != font || ctx.text.title != title || ctx.text.regular != css::kde() {
             (ctx.text.sans, ctx.text.title, ctx.text.regular) = (font.to_owned(), title.to_owned(), css::kde());
